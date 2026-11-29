@@ -942,6 +942,10 @@ int main(int argc, char** argv) {
         const auto missing = repo.libraryChanges(cursor, kAfterAll, 50).value(QStringLiteral("items")).toArray();
         CHECK(missing.size() == 1 && missing.at(0).toObject().value(QStringLiteral("state")) == QLatin1String("missing"),
               "video: removed video publishes a missing row");
+        const QJsonObject mediaCounts = repo.catalogCounts();
+        CHECK(mediaCounts.value(QStringLiteral("photos_present")).toInt(-1) == 1
+              && mediaCounts.value(QStringLiteral("videos_present")).toInt(-1) == 7,
+              "video: catalog counts separate present photos and videos");
         repo.close();
     }
 
@@ -1355,6 +1359,8 @@ int main(int argc, char** argv) {
         sidx.runScopes(IndexMode::Incremental, {{folderId, subA, false}}, QStringLiteral("inotify"));
         CHECK(lastRunInt(srepo, "files_seen") == 2,
               "scoped: runScopes(subA) ne scanne que les 2 fichiers de subA");
+        CHECK(srepo.catalogCounts().value(QStringLiteral("photos_present")).toInt(-1) == 5,
+              "scoped: catalog count includes photos outside the last scan");
         const KnownFiles afterA = srepo.existingFilesInFolder(folderId);
         CHECK(afterA.value(subA + QStringLiteral("/a3.jpg")).state == QLatin1String("present")
               && afterA.value(subA + QStringLiteral("/a1.jpg")).size == 250
@@ -1639,6 +1645,10 @@ int main(int argc, char** argv) {
             CHECK(gotR2Status && r2Status.startsWith("HTTP/1.1 200 OK")
                   && idxStatusObj.value(QStringLiteral("catalog_revision")).toString().toLatin1() == catRev,
                   "phase3: /api/v1/index/status expose le meme catalog_revision que /api/v1/library");
+            const QJsonObject catalogCounts = idxStatusObj.value(QStringLiteral("catalog")).toObject();
+            CHECK(catalogCounts.value(QStringLiteral("photos_present")).toInt(-1) == 15
+                  && catalogCounts.value(QStringLiteral("videos_present")).toInt(-1) == 0,
+                  "index status: catalog counts exist even without a scan pass");
 
             // Requete 2c : /api/v1/library avec If-None-Match renvoie 304 Not Modified (0 octet)
             client.write("GET /api/v1/library?page_size=50 HTTP/1.1\r\nHost: 127.0.0.1\r\nIf-None-Match: " + catEtag + "\r\n\r\n");

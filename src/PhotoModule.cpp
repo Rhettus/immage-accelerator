@@ -1151,6 +1151,9 @@ void PhotoModule::reportIndexActivity(qint64 startEpoch, qint64 filesSeen,
 
 QJsonObject PhotoModule::indexStatus() const {
     QJsonObject o = observableState();
+    PhotoRepository* repo = readRepo();
+    if (repo)
+        o["catalog"] = repo->catalogCounts();
     const bool indexing = o.value(QStringLiteral("state")).toString() == QStringLiteral("indexing");
     const auto clipRoot = qEnvironmentVariable("MORFPHOTO_CLIP_DIR");
     QJsonObject clipStatus{{"state", clipRoot.isEmpty() ? "disabled" : "starting"}};
@@ -1173,7 +1176,6 @@ QJsonObject PhotoModule::indexStatus() const {
         {"cached", cachedThumbnails < 0 ? QJsonValue() : QJsonValue(cachedThumbnails)},
     };
     bool found = false;
-    PhotoRepository* repo = readRepo();
     const QJsonObject runRaw = repo ? repo->latestRun(&found) : QJsonObject{};
     if (found) {
         QJsonObject run = runRaw;

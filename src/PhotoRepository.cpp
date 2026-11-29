@@ -1962,6 +1962,18 @@ QJsonObject PhotoRepository::summary() {
     return o;
 }
 
+QJsonObject PhotoRepository::catalogCounts() {
+    QSqlQuery q(db());
+    if (!q.exec(QStringLiteral(
+            "SELECT "
+            "COUNT(CASE WHEN file_type IN ('raw','jpeg','tiff','heic','png','webp') THEN 1 END), "
+            "COUNT(CASE WHEN file_type='video' THEN 1 END) "
+            "FROM files WHERE state='present'")) || !q.next())
+        return {};
+    return {{"photos_present", static_cast<double>(q.value(0).toLongLong())},
+            {"videos_present", static_cast<double>(q.value(1).toLongLong())}};
+}
+
 QJsonObject PhotoRepository::listPhotos(const QVariantMap& filters, int page, int pageSize) {
     QStringList clauses;
     QVariantList binds;

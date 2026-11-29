@@ -145,6 +145,7 @@ public:
 
     // --- Lectures pour l'API ---
     QJsonObject summary();
+    QJsonObject catalogCounts();
     // Compteurs LEGERS pour /status (3 COUNT simples, sans DISTINCT ni sous-requete).
     QJsonObject statusCounts();
     QJsonObject listPhotos(const QVariantMap& filters, int page, int pageSize);
