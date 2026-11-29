@@ -22,6 +22,7 @@
 #include <QSqlQuery>
 
 #include <QCoreApplication>
+#include <QtEndian>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -1266,6 +1267,49 @@ int main(int argc, char** argv) {
         const QImage thumbnail = QImage::fromData(photos.thumbnailReader(false)(jpegPath), "JPEG");
         CHECK(thumbnail.size() == QSize(400, 300),
               "thumbnail: scale the original JPEG without ExifTool and preserve its aspect ratio");
+
+        QFile originalJpeg(jpegPath);
+        CHECK(originalJpeg.open(QIODevice::ReadOnly), "thumbnail: open JPEG for RAW fixture");
+        const QByteArray embedded = originalJpeg.readAll();
+        originalJpeg.close();
+        constexpr int previewIfd = 128 * 1024;
+        constexpr int previewOffset = 512 * 1024;
+        QByteArray raw(previewIfd + 30, '\0');
+        raw.replace(0, 2, "MM");
+        const auto put16 = [&](int offset, quint16 value) {
+            qToBigEndian(value, raw.data() + offset);
+        };
+        const auto put32 = [&](int offset, quint32 value) {
+            qToBigEndian(value, raw.data() + offset);
+        };
+        const auto entry = [&](int offset, quint16 tag, quint16 type, quint32 value) {
+            put16(offset, tag);
+            put16(offset + 2, type);
+            put32(offset + 4, 1);
+            if (type == 3)
+                put16(offset + 8, quint16(value));
+            else
+                put32(offset + 8, value);
+        };
+        put16(2, 42);
+        put32(4, 8);
+        put16(8, 2);
+        entry(10, 274, 3, 6); // Rotate 90 degrees.
+        entry(22, 330, 4, previewIfd);
+        put16(previewIfd, 2);
+        entry(previewIfd + 2, 513, 4, previewOffset);
+        entry(previewIfd + 14, 514, 4, quint32(embedded.size()));
+        QFile rawFile(base + QStringLiteral("/embedded.nef"));
+        CHECK(rawFile.open(QIODevice::WriteOnly) && rawFile.write(raw) == raw.size()
+              && rawFile.seek(previewOffset) && rawFile.write(embedded) == embedded.size(),
+              "thumbnail: write RAW fixture with an out-of-prefix directory and JPEG");
+        rawFile.close();
+        const auto readThumbnail = photos.thumbnailReader(false);
+        const QImage rawThumbnail = QImage::fromData(readThumbnail(rawFile.fileName()), "JPEG");
+        CHECK(rawThumbnail.size() == QSize(300, 400),
+              "thumbnail: seek to the RAW JPEG, scale it and apply IFD0 orientation without ExifTool");
+        CHECK(rawFile.resize(previewOffset + 2), "thumbnail: truncate RAW preview");
+        CHECK(readThumbnail(rawFile.fileName()).isEmpty(), "thumbnail: reject a truncated RAW preview");
     }
 
     // --- 11) Fusion de portees et indexation ciblee (runScopes) ---

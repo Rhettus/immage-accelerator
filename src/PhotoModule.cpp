@@ -16,6 +16,7 @@
 #include <QThreadStorage>
 #include <QTimer>
 #include <QtConcurrent>
+#include <QtEndian>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -115,6 +116,126 @@ QByteArray gridThumbnail(QByteArray source, int* thumbnailEdge, int edge,
     if (qMax(original.width(), original.height()) <= edge && source.size() <= kMaxThumbnailJpegBytes)
         return source;
     return encodeGridImage(image);
+}
+
+// TIFF offsets are relative to the start of a classic TIFF-based RAW file.
+QByteArray readRawGridThumbnail(const QString& path, int targetEdge, int* previewEdge) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix != QLatin1String("cr2") && suffix != QLatin1String("dng")
+        && suffix != QLatin1String("nef") && suffix != QLatin1String("arw"))
+        return {};
+
+    constexpr qint64 prefixBytes = 64 * 1024;
+    constexpr qint64 maxPreviewBytes = 16 * 1024 * 1024;
+    constexpr qsizetype maxDirectories = 16;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray prefix = file.read(prefixBytes);
+    const bool littleEndian = prefix.startsWith("II");
+    if (prefix.size() < 8 || (!littleEndian && !prefix.startsWith("MM")))
+        return {};
+
+    const auto u16 = [&](const char* data) {
+        return littleEndian ? qFromLittleEndian<quint16>(data) : qFromBigEndian<quint16>(data);
+    };
+    const auto u32 = [&](const char* data) {
+        return littleEndian ? qFromLittleEndian<quint32>(data) : qFromBigEndian<quint32>(data);
+    };
+    const qint64 fileSize = file.size();
+    const auto readRange = [&](qint64 offset, qint64 length) -> QByteArray {
+        if (offset > fileSize || length > fileSize - offset)
+            return {};
+        if (offset <= prefix.size() && length <= prefix.size() - offset)
+            return QByteArray::fromRawData(prefix.constData() + offset, length);
+        return file.seek(offset) ? file.read(length) : QByteArray{};
+    };
+    if (u16(prefix.constData() + 2) != 42)
+        return {};
+
+    const bool canon = prefix.size() >= 16 && suffix == QLatin1String("cr2") && prefix.mid(8, 4) == QByteArray("CR\x02\x00", 4);
+    if (suffix == QLatin1String("cr2") && !canon)
+        return {};
+
+    QList<quint32> directories{u32(prefix.constData() + 4)};
+    const auto addDirectory = [&](quint32 offset) {
+        if (offset >= 8 && directories.size() < maxDirectories && !directories.contains(offset))
+            directories.append(offset);
+    };
+    int orientation = 1;
+    QByteArray best;
+    qint64 previewBudget = maxPreviewBytes;
+    for (qsizetype index = 0; index < directories.size(); ++index) {
+        const qint64 directory = directories.at(index);
+        if (directory < 8 || (canon && directory == u32(prefix.constData() + 12)))
+            continue; // The CR2 header points to the RAW sensor IFD.
+        const QByteArray header = readRange(directory, 2);
+        if (header.size() != 2)
+            continue;
+        const int entries = u16(header.constData());
+        if (entries > 512)
+            continue;
+        const int entryBytes = 12 * entries;
+        const QByteArray fields = readRange(directory + 2, entryBytes + 4);
+        if (fields.size() != entryBytes + 4)
+            continue;
+
+        quint32 compression = 0, photometric = 0;
+        quint32 jpegOffset = 0, jpegLength = 0, stripOffset = 0, stripLength = 0;
+        for (int offset = 0; offset < entryBytes; offset += 12) {
+            const char* entry = fields.constData() + offset;
+            const auto tag = u16(entry);
+            const auto type = u16(entry + 2);
+            const auto count = u32(entry + 4);
+            if (tag == 330 && (type == 4 || type == 13) && count > 1 && count <= maxDirectories) {
+                const QByteArray offsets = readRange(u32(entry + 8), 4 * count);
+                for (qsizetype n = 0; n < offsets.size() / 4; ++n)
+                    addDirectory(u32(offsets.constData() + 4 * n));
+            }
+            if (count != 1 || (type != 3 && type != 4 && !(tag == 330 && type == 13)))
+                continue;
+            const quint32 value = type == 3 ? u16(entry + 8) : u32(entry + 8);
+            switch (tag) {
+            case 259: compression = value; break;
+            case 262: photometric = value; break;
+            case 273: stripOffset = value; break;
+            case 274:
+                if (index == 0 && value >= 1 && value <= 8)
+                    orientation = int(value);
+                break;
+            case 279: stripLength = value; break;
+            case 330: addDirectory(value); break;
+            case 513: jpegOffset = value; break;
+            case 514: jpegLength = value; break;
+            }
+        }
+        addDirectory(u32(fields.constData() + entryBytes));
+
+        // Accept a complete JPEG strip from a color preview or the primary CR2 IFD.
+        const auto readPreview = [&](qint64 offset, qint64 length) {
+            if (offset < 8 || length < 2 || length > previewBudget)
+                return;
+            previewBudget -= length;
+            QByteArray source = readRange(offset, length);
+            if (source.size() != length || !source.startsWith("\xff\xd8"))
+                return;
+            // gridThumbnail can return the input, so give it owned storage.
+            source.detach();
+            int edge = 0;
+            QByteArray jpeg = gridThumbnail(std::move(source), &edge, targetEdge, [&] { return orientation; });
+            if (!jpeg.isEmpty() && edge > *previewEdge) {
+                *previewEdge = edge;
+                best = std::move(jpeg);
+            }
+        };
+        readPreview(jpegOffset, jpegLength);
+        if (*previewEdge < targetEdge && (compression == 6 || compression == 7)
+            && ((canon && index == 0) || photometric == 2 || photometric == 6))
+            readPreview(stripOffset, stripLength);
+        if (*previewEdge >= targetEdge)
+            break;
+    }
+    return best;
 }
 
 // Retrouve le détail d'une sélection par son id dans une liste déjà chargée.
@@ -1765,7 +1886,7 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
             if (jpeg.size() <= kMaxThumbnailJpegBytes && jpeg.startsWith("\xff\xd8"))
                 return jpeg;
         }
-        if ((requireCache && !prewarm) || (!jpegSource && !ready))
+        if (requireCache && !prewarm)
             return {};
 
         QByteArray jpeg;
@@ -1773,26 +1894,29 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
             QImageReader reader(file.absoluteFilePath(), "jpeg");
             jpeg = encodeGridImage(readGridImage(reader, targetEdge));
         } else {
-            const int extractTimeoutMs = requireCache ? 3000 : 8000;
-            const QString filePath = file.absoluteFilePath();
-            std::optional<int> orientation;
-            const auto rawOrientation = [&] {
-                if (!orientation)
-                    orientation = support->previewPool.extract(kRawOrientationTag, filePath, extractTimeoutMs).trimmed().toInt();
-                return *orientation;
-            };
             int edge = 0;
-            for (const auto& tag : {QStringLiteral("-PreviewImage"),
-                                    QStringLiteral("-JpgFromRaw"),
-                                    QStringLiteral("-ThumbnailImage")}) {
-                if (edge >= targetEdge)
-                    break;
-                int previewEdge = 0;
-                auto preview = gridThumbnail(support->previewPool.extract(tag, filePath, extractTimeoutMs),
-                                             &previewEdge, targetEdge, rawOrientation);
-                if (!preview.isEmpty() && previewEdge > edge) {
-                    jpeg = std::move(preview);
-                    edge = previewEdge;
+            const QString filePath = file.absoluteFilePath();
+            jpeg = readRawGridThumbnail(filePath, targetEdge, &edge);
+            if (ready && edge < targetEdge) {
+                const int extractTimeoutMs = requireCache ? 3000 : 8000;
+                std::optional<int> orientation;
+                const auto rawOrientation = [&] {
+                    if (!orientation)
+                        orientation = support->previewPool.extract(kRawOrientationTag, filePath, extractTimeoutMs).trimmed().toInt();
+                    return *orientation;
+                };
+                for (const auto& tag : {QStringLiteral("-PreviewImage"),
+                                        QStringLiteral("-JpgFromRaw"),
+                                        QStringLiteral("-ThumbnailImage")}) {
+                    if (edge >= targetEdge)
+                        break;
+                    int previewEdge = 0;
+                    auto preview = gridThumbnail(support->previewPool.extract(tag, filePath, extractTimeoutMs),
+                                                 &previewEdge, targetEdge, rawOrientation);
+                    if (!preview.isEmpty() && previewEdge > edge) {
+                        jpeg = std::move(preview);
+                        edge = previewEdge;
+                    }
                 }
             }
         }
