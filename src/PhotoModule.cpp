@@ -844,7 +844,7 @@ void PhotoModule::warmThumbnails() {
         PhotoRepository repo(QStringLiteral("morfphoto:thumbnail-warmer"));
         if (!repo.open(dbPath, /*readOnly=*/true))
             return result;
-        const QString checkpoint = QDir(root).filePath(QStringLiteral(".warm-through-") + QString::fromLatin1(kJpegThumbnailCacheVersion));
+        const QString checkpoint = QDir(root).filePath(QStringLiteral(".warm-through-") + QString::fromLatin1(kRawThumbnailCacheVersion));
         qint64 cursor = 0;
         {
             QFile input(checkpoint);
