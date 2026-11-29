@@ -109,7 +109,7 @@ public:
     // Vignette JPEG d'un fichier (apercu embarque via exiftool, JPEG comme RAW). Sert
     // l'apercu des clients (PhotoHub). Valide que `path` est sous une racine autorisee et
     // pointe un fichier existant. *ok=false + retour vide si indisponible.
-    std::function<QByteArray(const QString&)> thumbnailReader(bool requireCache, bool prewarm = false) const;
+    std::function<QByteArray(const QString&)> thumbnailReader(bool requireCache, bool prewarm = false, int edge = 400) const;
     // Écriture (morfPhoto est l'UNIQUE écrivain de `.morfphoto.json`). `context` et
     // `subject` sont OBLIGATOIRES et doivent appartenir au vocabulaire gelé. Écrit le
     // fichier disque (atomique) puis met à jour la projection. false + *error si le

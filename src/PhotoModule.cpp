@@ -31,6 +31,7 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QProcess>
+#include <QTransform>
 #include <QCryptographicHash>
 #include <QLockFile>
 #include <QSaveFile>
@@ -44,6 +45,7 @@
 
 #include <future>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -56,18 +58,20 @@ constexpr qint64 kMinThumbnailFreeBytes = 512 * 1024 * 1024;
 constexpr int kThumbnailEdge = 400;
 constexpr qint64 kMaxThumbnailJpegBytes = 1024 * 1024;
 constexpr auto kThumbnailCacheVersion = "grid-400-v1";
+constexpr auto kRawThumbnailCacheVersion = "grid-400-raw-v2";
+const QString kRawOrientationTag = QStringLiteral("-IFD0:Orientation#");
 constexpr auto kJpegThumbnailCacheVersion = "grid-400-jpeg-v2";
 
-QImage readGridImage(QImageReader& reader) {
+QImage readGridImage(QImageReader& reader, int edge) {
     const QSize size = reader.size();
     if (size.isEmpty())
         return {};
-    if (qMax(size.width(), size.height()) > kThumbnailEdge)
-        reader.setScaledSize(size.scaled(kThumbnailEdge, kThumbnailEdge, Qt::KeepAspectRatio)
+    if (qMax(size.width(), size.height()) > edge)
+        reader.setScaledSize(size.scaled(edge, edge, Qt::KeepAspectRatio)
                                  .expandedTo(QSize(1, 1)));
     reader.setAutoTransform(true);
     const QImage image = reader.read();
-    return qMax(image.width(), image.height()) <= kThumbnailEdge ? image : QImage{};
+    return qMax(image.width(), image.height()) <= edge ? image : QImage{};
 }
 
 QByteArray encodeGridImage(const QImage& image) {
@@ -81,16 +85,34 @@ QByteArray encodeGridImage(const QImage& image) {
     return writer.write(image) ? jpeg : QByteArray();
 }
 
-QByteArray gridThumbnail(QByteArray source, int* thumbnailEdge) {
+QImage orientRawPreview(QImage image, int orientation) {
+    switch (orientation) {
+    case 2: return image.mirrored(true, false);
+    case 3: return image.transformed(QTransform().rotate(180));
+    case 4: return image.mirrored(false, true);
+    case 5: return image.mirrored(true, false).transformed(QTransform().rotate(-90));
+    case 6: return image.transformed(QTransform().rotate(90));
+    case 7: return image.mirrored(true, false).transformed(QTransform().rotate(90));
+    case 8: return image.transformed(QTransform().rotate(-90));
+    default: return image;
+    }
+}
+
+QByteArray gridThumbnail(QByteArray source, int* thumbnailEdge, int edge,
+                         const std::function<int()>& rawOrientation) {
     QBuffer input(&source);
     input.open(QIODevice::ReadOnly);
     QImageReader reader(&input, "jpeg");
     const QSize original = reader.size();
-    const QImage image = readGridImage(reader);
+    const bool hasPreviewTransform = reader.transformation() != QImageIOHandler::TransformationNone;
+    QImage image = readGridImage(reader, edge);
     if (image.isNull())
         return {};
     *thumbnailEdge = qMax(image.width(), image.height());
-    if (qMax(original.width(), original.height()) <= kThumbnailEdge && source.size() <= kMaxThumbnailJpegBytes)
+    const int orientation = hasPreviewTransform ? 1 : rawOrientation();
+    if (orientation >= 2 && orientation <= 8)
+        return encodeGridImage(orientRawPreview(std::move(image), orientation));
+    if (qMax(original.width(), original.height()) <= edge && source.size() <= kMaxThumbnailJpegBytes)
         return source;
     return encodeGridImage(image);
 }
@@ -326,6 +348,8 @@ private:
             return {};
 
         const QJsonObject obj = doc.array().first().toObject();
+        if (tag == kRawOrientationTag)
+            return obj.value(QStringLiteral("Orientation")).toVariant().toString().toLatin1();
         const QString keyName = tag.startsWith(QLatin1Char('-')) ? tag.mid(1) : tag;
         QJsonValue val = obj.value(keyName);
         if (val.isUndefined()) {
@@ -1640,7 +1664,7 @@ bool PhotoModule::putContext(const QString& directory, const QString& context,
     return true;
 }
 
-std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requireCache, bool prewarm) const {
+std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requireCache, bool prewarm, int targetEdge) const {
     const QString cacheRoot = qEnvironmentVariable("MORFPHOTO_THUMBNAIL_CACHE_DIR");
     qint64 shardBytes = 8LL * 1024 * 1024;
     bool hasMaxMb = false;
@@ -1669,7 +1693,7 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
     const QStringList normalizedRoots = normalizeRoots(roots);
 
     return [cleanedRoots, normalizedRoots, ready, probeMs = m_probeTimeoutMs,
-            cacheRoot, shardBytes, requireCache, prewarm,
+            cacheRoot, shardBytes, requireCache, prewarm, targetEdge,
             writes = m_thumbnailWrites, support](const QString& path) -> QByteArray {
         if (path.isEmpty() || !QDir::isAbsolutePath(path) || path.contains(QChar::Null))
             return {};
@@ -1728,8 +1752,13 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
         const auto cachePath = [&](const char* version) {
             return shard.filePath(stem + '-' + QString::fromLatin1(version) + QStringLiteral(".jpg"));
         };
-        const QString target = cachePath(jpegSource ? kJpegThumbnailCacheVersion : kThumbnailCacheVersion);
-        const QString previous = jpegSource ? cachePath(kThumbnailCacheVersion) : QString{};
+        const bool standard = targetEdge == kThumbnailEdge;
+        const QByteArray variant = QByteArray(jpegSource ? "grid-variant-v1-" : "grid-raw-variant-v2-")
+            + QByteArray::number(targetEdge);
+        const QString target = cachePath(standard
+            ? (jpegSource ? kJpegThumbnailCacheVersion : kRawThumbnailCacheVersion)
+            : variant.constData());
+        const QString previous = standard ? cachePath(kThumbnailCacheVersion) : QString{};
         QFile cached(target);
         if (cacheEnabled && cached.open(QIODevice::ReadOnly)) {
             const QByteArray jpeg = cached.read(kMaxThumbnailJpegBytes + 1);
@@ -1742,19 +1771,25 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
         QByteArray jpeg;
         if (jpegSource) {
             QImageReader reader(file.absoluteFilePath(), "jpeg");
-            jpeg = encodeGridImage(readGridImage(reader));
+            jpeg = encodeGridImage(readGridImage(reader, targetEdge));
         } else {
             const int extractTimeoutMs = requireCache ? 3000 : 8000;
             const QString filePath = file.absoluteFilePath();
+            std::optional<int> orientation;
+            const auto rawOrientation = [&] {
+                if (!orientation)
+                    orientation = support->previewPool.extract(kRawOrientationTag, filePath, extractTimeoutMs).trimmed().toInt();
+                return *orientation;
+            };
             int edge = 0;
             for (const auto& tag : {QStringLiteral("-PreviewImage"),
                                     QStringLiteral("-JpgFromRaw"),
                                     QStringLiteral("-ThumbnailImage")}) {
-                if (edge >= kThumbnailEdge)
+                if (edge >= targetEdge)
                     break;
                 int previewEdge = 0;
                 auto preview = gridThumbnail(support->previewPool.extract(tag, filePath, extractTimeoutMs),
-                                             &previewEdge);
+                                             &previewEdge, targetEdge, rawOrientation);
                 if (!preview.isEmpty() && previewEdge > edge) {
                     jpeg = std::move(preview);
                     edge = previewEdge;
@@ -1777,7 +1812,8 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
         if (!lock.tryLock(prewarm ? 100 : 0))
             return jpeg;
         // Retire the old format under the existing shard lock and budget.
-        QFile::remove(legacy);
+        if (standard)
+            QFile::remove(legacy);
         const auto entries = shard.entryInfoList({QStringLiteral("*.jpg")}, QDir::Files,
                                                  QDir::Time | QDir::Reversed);
         qint64 bytes = jpeg.size();

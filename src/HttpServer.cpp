@@ -273,6 +273,16 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
     QByteArray reason = "OK";
     QByteArray out;
 
+    if (path == "/api/v1/thumbnail/variant") {
+        const QString edge = QUrlQuery(queryString).queryItemValue(QStringLiteral("edge"));
+        if (edge != QStringLiteral("800") && edge != QStringLiteral("1600") && edge != QStringLiteral("2400")) {
+            reply(sock, 400, reasonFor(400), "{\"error\":\"invalid_thumbnail_edge\"}");
+            return;
+        }
+        serveThumbnail(sock, method, queryString, false, edge.toInt());
+        return;
+    }
+
     if (path == "/api/v1/thumbnail" || path == "/api/v1/thumbnail/" ||
         path == "/api/v1/thumbnail/cached" || path == "/api/v1/thumbnail/cached/") {
         serveThumbnail(sock, method, queryString, path.contains("/cached"));
@@ -444,7 +454,7 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
 }
 
 void HttpServer::serveThumbnail(QTcpSocket* sock, const QByteArray& method,
-                                const QString& queryString, bool requireCache) {
+                                const QString& queryString, bool requireCache, int edge) {
     if (method != "GET") {
         reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
         return;
@@ -501,7 +511,7 @@ void HttpServer::serveThumbnail(QTcpSocket* sock, const QByteArray& method,
     });
     auto* pool = requireCache ? &m_cachedThumbnailPool : &m_thumbnailPool;
     watcher->setFuture(QtConcurrent::run(pool,
-        [read = photos->thumbnailReader(requireCache), path, queued] {
+        [read = photos->thumbnailReader(requireCache, false, edge), path, queued] {
             const qint64 queueMs = queued.elapsed();
             auto jpeg = read(path);
             return ThumbnailResult{std::move(jpeg), queueMs, queued.elapsed() - queueMs};

@@ -45,7 +45,7 @@ private:
     void handleRequest(QTcpSocket* sock, const QByteArray& method,
                        const QByteArray& path, const QByteArray& body);
     void serveThumbnail(QTcpSocket* sock, const QByteArray& method,
-                        const QString& queryString, bool requireCache);
+                        const QString& queryString, bool requireCache, int edge = 400);
     QByteArray buildStatusJson() const;
     void reply(QTcpSocket* sock, int code, const QByteArray& reason, const QByteArray& body,
                const QByteArray& contentType = QByteArrayLiteral("application/json; charset=utf-8"),

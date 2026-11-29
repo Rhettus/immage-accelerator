@@ -7,6 +7,9 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 
 ### Added
 
+- Serve larger thumbnail variants on demand for visible Justified tiles.
+  The variants use separate cache entries for 800, 1600 and 2400 pixel long edges.
+
 - Library scans index MOV, MP4, M4V, MTS, M2TS, AVI, WebM and MKV, including
   available container and XMP metadata. Video entries can be filtered by kind
   or extension and are available to catalog mirrors through the change feed.

@@ -1730,6 +1730,18 @@ int main(int argc, char** argv) {
                   && r4.toLower().contains("cache-control:"),
                   "phase2: /api/v1/thumbnail renvoie ETag et Cache-Control");
 
+            const QByteArray variantReq = "GET /api/v1/thumbnail/variant?path=" +
+                QUrl::toPercentEncoding(jpgPath) + "&edge=800 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            client.write(variantReq);
+            client.flush();
+            QByteArray variantResponse;
+            const bool gotVariant = readHttpResponse(client, variantResponse);
+            const auto variantBody = variantResponse.mid(variantResponse.indexOf("\r\n\r\n") + 4);
+            CHECK(gotVariant && variantResponse.startsWith("HTTP/1.1 200 OK")
+                  && QImage::fromData(variantBody, "JPEG").size() == QSize(640, 480)
+                  && QImage::fromData(r4.mid(r4.indexOf("\r\n\r\n") + 4), "JPEG").size() == QSize(400, 300),
+                  "thumbnail variant preserves additional detail without upscaling the source");
+
             const QByteArray thumb304Req = "GET /api/v1/thumbnail?path=" + QUrl::toPercentEncoding(jpgPath) +
                                            " HTTP/1.1\r\nHost: 127.0.0.1\r\nIf-None-Match: " + etag + "\r\nConnection: close\r\n\r\n";
             client.write(thumb304Req);

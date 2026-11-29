@@ -79,6 +79,7 @@ GET  /api/v1/context             one directory's context (?directory=...); unqua
 PUT  /api/v1/context             write .morfphoto.json: {directory, context, subject, motif?, description?} (context+subject required)
 DELETE /api/v1/context           remove .morfphoto.json (?directory=...): the folder becomes unqualified again
 GET  /api/v1/thumbnail           image/jpeg thumbnail of a file (?path=...); embedded preview via exiftool (JPEG and RAW), up to 400 × 400 pixels
+GET  /api/v1/thumbnail/variant   on-demand preview (?path=...&edge=800|1600|2400), cached by size
 GET  /api/v1/roots               allowed roots (config + validated SMB mounts)
 GET  /api/v1/sources             pushed SMB sources (+ mounted, reachable)
 GET  /api/v1/sources/ready       privileged helper startable
