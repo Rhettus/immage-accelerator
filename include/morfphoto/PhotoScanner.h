@@ -40,6 +40,7 @@ struct ScanResult {
 
 // Classe une extension en type de fichier (RAW regroupés, reste explicite).
 // Classification DÉTERMINISTE (ne dépend que de l'extension), pas une analyse.
+bool isVideoExtension(const QString& extension);
 QString fileTypeFor(const QString& extension);
 
 // Normalise un chemin en absolu : canonique si le chemin existe (résout liens et
@@ -74,7 +75,7 @@ bool probeAccessible(const QString& path, int timeoutMs);
 // false (source perdue en cours de route). Sans callback, le scan va toujours au
 // bout et `completed` vaut true. C'est le mécanisme qui borne le « ça a l'air
 // figé » sans imposer de deadline arbitraire à un gros parcours légitime.
-// `library` : relève aussi les sidecars `.xmp` et les formats supplémentaires.
+// `library` : relève aussi les sidecars `.xmp` et les formats image supplémentaires et les vidéos.
 ScanResult scanFolder(const QString& folder, bool recursive,
                       const std::function<bool()>& stillAvailable = {},
                       bool library = false);

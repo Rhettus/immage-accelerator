@@ -1676,6 +1676,8 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
             return {};
 
         const QString cleanPath = QDir::cleanPath(path);
+        if (isVideoExtension(QLatin1Char('.') + QFileInfo(cleanPath).suffix()))
+            return {};
         QString matchingRoot;
         for (const QString& root : cleanedRoots) {
             if (root == QLatin1String("/")) {

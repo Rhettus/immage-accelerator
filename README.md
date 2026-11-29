@@ -131,10 +131,17 @@ Set `xmp.enabled` to `true` in the module configuration to index EXIF and XMP to
 sidecars, keywords, colour labels, ratings, rejected state, edit status and virtual copies. Sidecars are read
 only. The next pass reads each photo once, and extra formats such as CRW, SR2, AVIF and JXL are indexed too.
 
+The library also indexes MOV, MP4, M4V, MTS, M2TS, AVI, WebM and MKV during normal scans.
+Video entries include available container metadata and one version with XMP metadata. A sidecar
+such as `clip.MOV.xmp` takes precedence over `clip.xmp`. In listings and the change feed,
+`file_type` is `video`, `kind` is `VIDEO`, and `file_ext` is the uppercase extension.
+Use `kind=VIDEO` for all videos or `kind=MOV` for a specific format. Immage plays a video
+through its configured local path mapping.
+
 ```
-GET /api/v1/library          filtered photos, each with its nested versions
+GET /api/v1/library          filtered files, each with its nested versions
 GET /api/v1/library/facets   filterable values with counts
-GET /api/v1/library/{id}     one photo, with raw_exif and raw_xmp
+GET /api/v1/library/{id}     one file, with raw_exif and raw_xmp
 GET /api/v1/library/changes  what changed after a cursor (delta feed for local mirrors)
 ```
 

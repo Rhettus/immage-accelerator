@@ -40,7 +40,7 @@ struct FileInfo {
     QString directory;     // dossier parent
     QString filename;
     QString extension;     // en minuscules, avec le point (« .arw »)
-    QString fileType;      // raw|jpeg|tiff|heic|png|webp|other
+    QString fileType;      // raw|jpeg|tiff|heic|png|webp|video|other
     qint64  size  = 0;
     qint64  mtime = 0;     // epoch entier, tel que le système de fichiers
     bool    isSymLink = false;

@@ -423,7 +423,7 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
             if (item.needsExif && m_library) {
                 const bool raw = item.info->fileType == QLatin1String("raw");
                 QSize size;
-                if (!raw) {
+                if (!raw && item.info->fileType != QLatin1String("video")) {
                     QImageReader reader(item.info->path);
                     size = reader.size();
                 }

@@ -860,6 +860,91 @@ int main(int argc, char** argv) {
         lrepo.close();
     }
 
+    {
+        const QString root = base + QStringLiteral("/videos");
+        QDir().mkpath(root);
+        const QStringList extensions = {".MOV", ".mp4", ".m4v", ".mts", ".m2ts", ".avi", ".webm", ".mkv"};
+        const QString videoPath = root + QStringLiteral("/clip.MOV");
+        const QString sidecarPath = videoPath + QStringLiteral(".xmp");
+        for (const QString& ext : extensions)
+            writeBytes(root + QStringLiteral("/clip") + ext, 100);
+        writeBytes(root + QStringLiteral("/clip.jpg"), 200);
+        auto writeSidecar = [](const QString& path, int rating, const QByteArray& keyword) {
+            const QByteArray data = QByteArrayLiteral(
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" "
+                "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" "
+                "xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+                "<rdf:Description xmp:Rating=\"")
+                + QByteArray::number(rating) + "\"><dc:subject><rdf:Bag><rdf:li>" + keyword
+                + "</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF>";
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+        };
+        CHECK(writeSidecar(sidecarPath, 3, "original"), "video: write qualified XMP");
+        CHECK(writeSidecar(root + QStringLiteral("/clip_01.MOV.xmp"), 5, "copy"),
+              "video: write virtual-copy-shaped XMP");
+        CHECK(scanFolder(root, true).files.size() == 1, "video: image-only scan excludes videos");
+        CHECK(scanFolder(root, true, {}, true).files.size() == 9, "video: library scan includes all formats");
+
+        PhotoRepository repo(QStringLiteral("smoke:video"));
+        CHECK(repo.open(root + QStringLiteral("/db.sqlite")), "video: open catalog");
+        repo.addFolder(root, root, QVariant(), true, false, QVariant(), nowIso());
+        Indexer indexer(&repo, nullptr, {root});
+        indexer.setLibraryEnabled(true);
+        indexer.run(IndexMode::Full, {}, QStringLiteral("cli"));
+
+        LibraryFilter videos;
+        videos.kinds = {QStringLiteral("VIDEO")};
+        CHECK(repo.libraryList(videos, 1, 50).value(QStringLiteral("total")).toInt() == 8,
+              "video: VIDEO kind selects all eight videos");
+        LibraryFilter mov = videos;
+        mov.kinds = {QStringLiteral("MOV")};
+        mov.keywords = {QStringLiteral("original")};
+        const QJsonArray items = repo.libraryList(mov, 1, 50).value(QStringLiteral("items")).toArray();
+        const QJsonObject clip = items.at(0).toObject();
+        const QJsonArray versions = clip.value(QStringLiteral("versions")).toArray();
+        CHECK(items.size() == 1 && clip.value(QStringLiteral("file_type")) == QLatin1String("video")
+              && clip.value(QStringLiteral("kind")) == QLatin1String("VIDEO")
+              && clip.value(QStringLiteral("extension")) == QLatin1String(".mov")
+              && clip.value(QStringLiteral("file_ext")) == QLatin1String("MOV"),
+              "video: extension and XMP keyword filter return the video wire fields");
+        CHECK(versions.size() == 1
+              && versions.at(0).toObject().value(QStringLiteral("rating")).toInt() == 3,
+              "video: qualified XMP sets rating without creating a virtual copy");
+
+        auto videoFacet = [&repo](const LibraryFilter& filter) {
+            for (const QJsonValue& value : repo.libraryFacets(filter).value(QStringLiteral("kinds")).toArray()) {
+                const QJsonObject entry = value.toObject();
+                if (entry.value(QStringLiteral("value")) == QLatin1String("VIDEO"))
+                    return entry.value(QStringLiteral("count")).toInt();
+            }
+            return 0;
+        };
+        CHECK(videoFacet({}) == 8 && videoFacet(videos) == 8,
+              "video: both facet query paths count the VIDEO group");
+        CHECK(repo.thumbnailCandidates(0, 20).size() == 1,
+              "video: photo thumbnail warmer only receives the photo");
+
+        qint64 cursor = feedHighWater(repo);
+        CHECK(writeSidecar(sidecarPath, 4, "updated-keyword"), "video: update qualified XMP");
+        indexer.run(IndexMode::Incremental, {}, QStringLiteral("cli"));
+        const auto delta = repo.libraryChanges(cursor, kAfterAll, 50).value(QStringLiteral("items")).toArray();
+        const QJsonObject changed = delta.at(0).toObject();
+        CHECK(delta.size() == 1 && changed.value(QStringLiteral("id")) == clip.value(QStringLiteral("id"))
+              && changed.value(QStringLiteral("file_type")) == QLatin1String("video")
+              && changed.value(QStringLiteral("versions")).toArray().at(0).toObject()
+                     .value(QStringLiteral("rating")).toInt() == 4,
+              "video: XMP-only update publishes a complete video through the change feed");
+
+        cursor = feedHighWater(repo);
+        CHECK(QFile::remove(videoPath), "video: remove video fixture");
+        indexer.run(IndexMode::Incremental, {}, QStringLiteral("cli"));
+        const auto missing = repo.libraryChanges(cursor, kAfterAll, 50).value(QStringLiteral("items")).toArray();
+        CHECK(missing.size() == 1 && missing.at(0).toObject().value(QStringLiteral("state")) == QLatin1String("missing"),
+              "video: removed video publishes a missing row");
+        repo.close();
+    }
+
     // Flux de changements (migration 11) : numerotation persistante, pierres tombales, curseur.
     {
         const QString cf = base + QStringLiteral("/changefeed");

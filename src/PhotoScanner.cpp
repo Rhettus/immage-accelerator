@@ -86,6 +86,13 @@ bool isPathWithinNormalizedRoots(const QString& normalizedPath,
     return false;
 }
 
+bool isVideoExtension(const QString& extension) {
+    static const QSet<QString> video = {
+        ".mov", ".mp4", ".m4v", ".mts", ".m2ts", ".avi", ".webm", ".mkv",
+    };
+    return video.contains(extension.toLower());
+}
+
 QString fileTypeFor(const QString& extension) {
     const QString ext = extension.toLower();
     if (rawExtensions().contains(ext))
@@ -93,6 +100,8 @@ QString fileTypeFor(const QString& extension) {
     const QString t = explicitType(ext);
     if (!t.isEmpty())
         return t;
+    if (isVideoExtension(ext))
+        return QStringLiteral("video");
     // Formats lus seulement par la bibliotheque : jamais rencontres sans elle.
     static const QSet<QString> extendedRaw = {
         ".ari", ".bay", ".crw", ".dcs", ".fff", ".k25", ".mdc", ".ori", ".sr2", ".srf",
@@ -160,7 +169,7 @@ ScanResult scanFolder(const QString& folder, bool recursive,
                 {0, fi.absoluteFilePath(), fi.size(), fi.lastModified().toSecsSinceEpoch()});
             continue;
         }
-        if (!isImageExtension(ext) && !(library && isExtendedImageExtension(ext)))
+        if (!isImageExtension(ext) && !(library && (isExtendedImageExtension(ext) || isVideoExtension(ext))))
             continue;
         FileInfo info;
         info.path      = fi.absoluteFilePath();

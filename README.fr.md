@@ -136,10 +136,17 @@ sidecars darktable, les mots-clés, les étiquettes de couleur, les notes, le re
 virtuelles. Les sidecars sont lus sans jamais être modifiés. La passe suivante relit chaque photo une fois, et des
 formats supplémentaires comme CRW, SR2, AVIF et JXL sont aussi indexés.
 
+La bibliothèque indexe aussi les fichiers MOV, MP4, M4V, MTS, M2TS, AVI, WebM et MKV lors des
+passes normales. Les fiches vidéo incluent les métadonnées disponibles du conteneur et une version
+avec ses métadonnées XMP. Un fichier annexe comme `clip.MOV.xmp` prend le pas sur `clip.xmp`.
+Dans les listes et le flux de changements, `file_type` vaut `video`, `kind` vaut `VIDEO` et
+`file_ext` contient l’extension en majuscules. Utilisez `kind=VIDEO` pour toutes les vidéos ou
+`kind=MOV` pour un format donné. Immage lit les vidéos via la correspondance de chemins locaux.
+
 ```
-GET /api/v1/library          photos filtrées, avec leurs versions imbriquées
+GET /api/v1/library          fichiers filtrés, avec leurs versions imbriquées
 GET /api/v1/library/facets   valeurs filtrables et comptes
-GET /api/v1/library/{id}     une photo, avec raw_exif et raw_xmp
+GET /api/v1/library/{id}     un fichier, avec raw_exif et raw_xmp
 GET /api/v1/library/changes  changements après un curseur (flux delta pour miroirs locaux)
 ```
 

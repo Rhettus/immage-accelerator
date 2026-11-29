@@ -1642,6 +1642,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
                        QLatin1String(kLibraryFrom) + libraryWhere(filter, binds, m_hasFilesFts),
                 binds)) {
             int rawCount = 0;
+            int videoCount = 0;
             QHash<QString, KindBucket> extBuckets;
             QMap<QString, int> cameras;
             QMap<QString, int> bodies;
@@ -1660,6 +1661,8 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
                 const bool isRaw = (kindLabel == QLatin1String("RAW"));
                 if (isRaw)
                     ++rawCount;
+                if (kindLabel == QLatin1String("VIDEO"))
+                    ++videoCount;
                 if (!extLabel.isEmpty()) {
                     KindBucket& kb = extBuckets[extLabel];
                     ++kb.count;
@@ -1709,6 +1712,9 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
             if (rawCount > 0)
                 kinds.append(QJsonObject{{QStringLiteral("value"), QStringLiteral("RAW")},
                                          {QStringLiteral("count"), rawCount}});
+            if (videoCount > 0)
+                kinds.append(QJsonObject{{QStringLiteral("value"), QStringLiteral("VIDEO")},
+                                         {QStringLiteral("count"), videoCount}});
             for (const KindEntry& ke : std::as_const(kindEntries))
                 kinds.append(QJsonObject{{QStringLiteral("value"), ke.value},
                                          {QStringLiteral("count"), ke.count}});
@@ -1757,6 +1763,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
                                       "ORDER BY lf.kind_label != 'RAW', lf.ext_label"),
                 binds);
             int rawCount = 0;
+            int videoCount = 0;
             QVector<QPair<QString, int>> extList;
             QHash<QString, int> extIndex;
             while (q.next()) {
@@ -1765,6 +1772,8 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
                 const int count = q.value(2).toInt();
                 if (kind == QLatin1String("RAW"))
                     rawCount += count;
+                if (kind == QLatin1String("VIDEO"))
+                    videoCount += count;
                 if (!ext.isEmpty()) {
                     const auto it = extIndex.constFind(ext);
                     if (it != extIndex.constEnd()) {
@@ -1779,6 +1788,9 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
             if (rawCount > 0)
                 kinds.append(QJsonObject{{QStringLiteral("value"), QStringLiteral("RAW")},
                                          {QStringLiteral("count"), rawCount}});
+            if (videoCount > 0)
+                kinds.append(QJsonObject{{QStringLiteral("value"), QStringLiteral("VIDEO")},
+                                         {QStringLiteral("count"), videoCount}});
             for (const auto& entry : std::as_const(extList))
                 kinds.append(QJsonObject{{QStringLiteral("value"), entry.first},
                                          {QStringLiteral("count"), entry.second}});
@@ -2102,7 +2114,7 @@ QVector<QPair<qint64, QString>> PhotoRepository::thumbnailCandidates(qint64 afte
     QVector<QPair<qint64, QString>> candidates;
     QSqlQuery q(db());
     run(q, QStringLiteral("SELECT f.id, f.path FROM files f JOIN folders d ON d.id = f.folder_id "
-                          "WHERE f.id > ? AND f.state = 'present' AND d.enabled = 1 "
+                          "WHERE f.id > ? AND f.state = 'present' AND f.file_type IS NOT 'video' AND d.enabled = 1 "
                           "AND d.deleted_at IS NULL ORDER BY f.id LIMIT ?"), {afterId, limit});
     while (q.next())
         candidates.append({q.value(0).toLongLong(), q.value(1).toString()});

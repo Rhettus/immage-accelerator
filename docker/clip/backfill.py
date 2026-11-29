@@ -159,7 +159,8 @@ def pass_catalog(catalog, api, vision, index, report, searching, indexing_poll_i
         rows = db.execute("""
             SELECT f.id, f.path, f.size, f.mtime
             FROM files f JOIN folders d ON d.id = f.folder_id
-            WHERE f.state = 'present' AND d.enabled = 1 AND d.deleted_at IS NULL
+            WHERE f.state = 'present' AND f.file_type IS NOT 'video'
+              AND d.enabled = 1 AND d.deleted_at IS NULL
             ORDER BY f.id
         """).fetchall()
         non_missing_ids = {

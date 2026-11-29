@@ -7,6 +7,9 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 
 ### Added
 
+- Library scans index MOV, MP4, M4V, MTS, M2TS, AVI, WebM and MKV, including
+  available container and XMP metadata. Video entries can be filtered by kind
+  or extension and are available to catalog mirrors through the change feed.
 - Library and change feed responses include the first-indexed date, source image
   dimensions, and per-version publisher and notes. The next scan of each
   existing file fills in the new image and XMP metadata.

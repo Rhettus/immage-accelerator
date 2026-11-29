@@ -5,6 +5,7 @@
  */
 
 #include "morfphoto/LibraryMetadata.h"
+#include "morfphoto/PhotoScanner.h"
 
 #include <QCryptographicHash>
 #include <QFileInfo>
@@ -154,7 +155,8 @@ void assignSidecars(QVector<FileInfo>& files, const QHash<QString, QVector<Sidec
             bool versionOk = false;
             const int version = match.hasMatch() ? match.captured(2).toInt(&versionOk) : 0;
             const QString original = match.captured(1) + match.captured(3);
-            if (versionOk && images.contains(original)) {
+            if (versionOk && images.contains(original)
+                && files[images.value(original)].fileType != QLatin1String("video")) {
                 ref.version = version;
                 files[images.value(original)].sidecars << ref;
             } else {
@@ -372,7 +374,8 @@ LibraryFileLabels fileLabels(const QString& filename, const ExifData& base) {
     };
     LibraryFileLabels labels;
     const QString suffix = QFileInfo(filename).suffix();
-    labels.kind = notRaw.value(suffix.toLower(), QStringLiteral("RAW"));
+    labels.kind = isVideoExtension(QLatin1Char('.') + suffix) ? QStringLiteral("VIDEO")
+                 : notRaw.value(suffix.toLower(), QStringLiteral("RAW"));
     const QString upper = suffix.toUpper();
     labels.extension = (upper == QLatin1String("JPEG") || upper == QLatin1String("JPE")) ? QStringLiteral("JPG")
                      : upper == QLatin1String("TIF") ? QStringLiteral("TIFF") : upper;
