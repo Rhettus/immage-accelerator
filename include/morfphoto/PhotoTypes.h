@@ -15,18 +15,17 @@
 #include <QVector>
 
 // -----------------------------------------------------------------------------
-// Types partagés du domaine photo : ce que le scan sait d'un fichier (FileInfo),
-// ce que l'extraction EXIF en tire (ExifData), et les projections de la base
-// utiles au verdict d'indexation (KnownFile, FolderRow, RunCounts).
+// Shared photo-domain types: what scanning knows about a file (FileInfo), what EXIF
+// extraction returns (ExifData), and database projections used to classify files
+// during indexing (KnownFile, FolderRow, RunCounts).
 //
-// Souveraineté : ExifData porte les valeurs BRUTES telles qu'ExifTool les rend.
-// Les champs numériques sont des QVariant : un QVariant vide devient NULL en base,
-// ce qui distingue proprement « valeur absente » de « valeur nulle ».
+// ExifData preserves RAW values exactly as ExifTool returns them. Numeric fields use
+// QVariant: an empty QVariant becomes database NULL, distinguishing “absent” from “null”.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
-// Un sidecar `.xmp` rattaché à une image. `version` : 0 pour l'original, N pour la
-// copie virtuelle darktable `photo_NN.ext.xmp`.
+// An `.xmp` sidecar attached to an image. `version` is 0 for the original and N for the
+// darktable virtual copy `photo_NN.ext.xmp`.
 struct SidecarRef {
     int     version = 0;
     QString path;
@@ -34,47 +33,46 @@ struct SidecarRef {
     qint64  mtime = 0;
 };
 
-// Ce que le parcours du disque connaît d'un fichier, sans avoir lu son EXIF.
+// What filesystem traversal knows about a file before reading its EXIF.
 struct FileInfo {
-    QString path;          // chemin complet
-    QString directory;     // dossier parent
+    QString path;          // full path
+    QString directory;     // parent directory
     QString filename;
-    QString extension;     // en minuscules, avec le point (« .arw »)
+    QString extension;     // lowercase, including the dot (e.g. `.arw`)
     QString fileType;      // raw|jpeg|tiff|heic|png|webp|video|other
     qint64  size  = 0;
-    qint64  mtime = 0;     // epoch entier, tel que le système de fichiers
+    qint64  mtime = 0;     // integer epoch time as reported by the filesystem
     bool    isSymLink = false;
-    // Renseignés seulement quand la bibliothèque (xmp.enabled) est activée.
+    // Populated only when the library (`xmp.enabled`) is enabled.
     QVector<SidecarRef> sidecars;
     QString sidecarFingerprint;
 };
 
-// Métadonnées extraites d'un fichier, mappées sur les colonnes de `files`.
-// Tous les champs sont optionnels (QVariant vide => NULL) : un fichier peut
-// n'avoir aucune donnée EXIF.
+// Metadata extracted from a file and mapped to `files` columns. All fields are optional
+// (empty QVariant => NULL); a file may have no EXIF data.
 struct ExifData {
-    QVariant takenAt;              // date de prise de vue (ISO, non inventée)
-    QVariant make;                 // constructeur
-    QVariant cameraModel;          // boîtier
-    QVariant lens;                 // objectif
-    QVariant focalLength;          // focale réelle brute (mm)
-    QVariant focalLength35mm;      // équivalent 24x36 si dispo
-    QVariant aperture;             // ouverture (f-number)
-    QVariant shutterSpeed;         // vitesse lisible (« 1/250 »)
-    QVariant shutterSpeedS;        // vitesse numérique en secondes
+    QVariant takenAt;              // capture date (ISO, not synthesized)
+    QVariant make;                 // manufacturer
+    QVariant cameraModel;          // camera body
+    QVariant lens;                 // lens
+    QVariant focalLength;          // raw focal length (mm)
+    QVariant focalLength35mm;      // 35mm equivalent, if available
+    QVariant aperture;             // aperture (f-number)
+    QVariant shutterSpeed;         // readable shutter speed (`1/250`)
+    QVariant shutterSpeedS;        // numeric shutter speed in seconds
     QVariant iso;
     QVariant exposureCompensation;
-    QVariant rating;               // notation
+    QVariant rating;               // rating
     QVariant latitude;
     QVariant longitude;
     QVariant originalWidth;
     QVariant originalHeight;
-    QJsonObject raw;               // tags renvoyés, pour extension future
-    bool ok = false;               // extraction réussie ?
+    QJsonObject raw;               // returned tags, for future extensions
+    bool ok = false;               // extraction succeeded?
 };
 
-// Projection minimale d'un fichier connu, pour trancher le verdict et repérer
-// les disparus sans charger tout l'EXIF.
+// Minimal projection of a known file, used to classify it and find missing files
+// without loading all EXIF data.
 struct KnownFile {
     int     id    = 0;
     qint64  size  = 0;
@@ -82,21 +80,21 @@ struct KnownFile {
     QString state;                 // present|missing|deleted
 };
 
-// Une sélection de dossier à surveiller (projection de la table `folders`).
+// A folder selection to watch (projection of the `folders` table).
 struct FolderRow {
     int     id = 0;
     QString path;
     QString rootPath;
     bool    recursive = true;
     bool    enabled   = true;
-    // Support amovible (CD/DVD, disque d'archive) : l'absence du dossier est NORMALE
-    // et ne doit jamais valoir suppression. Une passe ne marque JAMAIS disparu un
-    // fichier d'un tel dossier (voir Indexer::reconcileFolder).
+    // Removable media (CD/DVD, archive disc): the folder being absent is NORMAL
+    // and must never count as deletion. An indexing pass NEVER marks a
+    // file in such a folder as missing (see Indexer::reconcileFolder).
     bool    removable = false;
 };
 
-// Portée ciblée d'une passe d'indexation (ex. événement inotify sur un répertoire
-// ou sous-arbre précis). Si `path` est vide, vise toute la sélection `folderId`.
+// Target scope for an indexing pass (e.g. an inotify event for a directory or subtree).
+// If `path` is empty, target the entire selection identified by `folderId`.
 struct IndexScope {
     int     folderId  = 0;
     QString path;
@@ -115,8 +113,8 @@ inline bool isSubpathOf(const QString& candidate, const QString& ancestor) {
     return candidate.startsWith(ancestor + QLatin1Char('/'));
 }
 
-// Fusionne une portée dans une liste en éliminant les doublons et les portées
-// déjà couvertes par un ancêtre récursif de la même sélection.
+// Merge a scope into a list, removing duplicates and scopes already covered by a
+// recursive ancestor in the same selection.
 inline void mergeScope(QVector<IndexScope>& scopes, IndexScope incoming) {
     if (!incoming.path.isEmpty())
         incoming.path = QDir::cleanPath(incoming.path);
@@ -145,38 +143,37 @@ inline void mergeScope(QVector<IndexScope>& scopes, IndexScope incoming) {
     scopes.push_back(std::move(incoming));
 }
 
-// Compteurs d'une passe de réconciliation, tenus à jour puis écrits dans index_runs.
+// Reconciliation pass counters, updated during the pass and written to index_runs.
 struct RunCounts {
     int seen        = 0;
-    int created     = 0;   // « new » (mot réservé en C++)
+    int created     = 0;   // “new” (reserved word in C++)
     int updated     = 0;
     int missing     = 0;
     int errors      = 0;
-    int unavailable = 0;   // sélections sautées car leur racine était indisponible
+    int unavailable = 0;   // selections skipped because their root was unavailable
 };
 
-using KnownFiles = QHash<QString, KnownFile>;   // chemin complet -> état connu
+using KnownFiles = QHash<QString, KnownFile>;   // full path -> known state
 
-// Contexte photographique d'un répertoire (contrat morfphoto-context/2), tel que
-// projeté depuis un `.morfphoto.json`. Deux dimensions INDÉPENDANTES : `context`
-// (conditions/intention de la séance) et `subject` (sujet dominant). Les valeurs sont
-// des QVariant : un QVariant vide devient NULL en base (distinguer « valeur absente »
-// de « valeur nulle »). `status` vaut "ok" ou "invalid" ; `warnings` liste les
-// signalements non bloquants (future_schema, context_unknown, subject_unknown). Une
-// valeur hors vocabulaire est CONSERVÉE telle quelle et signalée, jamais convertie.
+// Per-directory photographic context (morfphoto-context/2), projected from a
+// `.morfphoto.json` file. `context` (session conditions/intent) and `subject`
+// (dominant subject) are INDEPENDENT dimensions. Values use QVariant; an empty QVariant
+// becomes database NULL, distinguishing “absent” from “null”. `status` is "ok" or
+// "invalid"; `warnings` lists non-blocking notices (future_schema, context_unknown,
+// subject_unknown). Out-of-vocabulary values are PRESERVED as-is and reported, never converted.
 struct FolderContext {
-    QString     directory;              // répertoire des photos (= files.directory)
+    QString     directory;              // photo directory (= files.directory)
     int         schema      = 0;
-    QVariant    context;                // QString ou null
-    QVariant    subject;                // QString ou null
+    QVariant    context;                // QString or null
+    QVariant    subject;                // QString or null
     QVariant    motif;
     QVariant    description;
     QVariant    created;
     QVariant    updated;
-    qint64      sourceMtime = 0;        // mtime du .morfphoto.json lu (idempotence)
+    qint64      sourceMtime = 0;        // mtime of the read .morfphoto.json (idempotence)
     QString     status;                 // "ok" | "invalid"
-    QStringList warnings;               // signalements non bloquants
-    QVariant    error;                  // détail de diagnostic si status = "invalid"
+    QStringList warnings;               // non-blocking notices
+    QVariant    error;                  // diagnostic details when status = "invalid"
 };
 
 } // namespace morfphoto

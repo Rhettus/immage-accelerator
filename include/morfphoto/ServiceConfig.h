@@ -15,10 +15,10 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// ModuleDef : declaration d'UN module a activer (lue depuis la config JSON).
-//   type   : identifiant de fabrique ("photo", ...) -> ModuleFactory
-//   id     : identifiant unique dans le service
-//   params : objet JSON libre, propre au type (>>> vos parametres metier <<<)
+// ModuleDef: declaration of one module to activate (read from JSON config).
+//   type   : factory identifier ("photo", ...) -> ModuleFactory
+//   id     : unique identifier within the service
+//   params : free-form JSON object specific to the type (your domain parameters)
 // -----------------------------------------------------------------------------
 struct ModuleDef {
     QString     id;
@@ -27,31 +27,31 @@ struct ModuleDef {
 };
 
 // -----------------------------------------------------------------------------
-// ServiceConfig : configuration complete du service. Charge depuis un fichier
-// JSON (voir config/morfphoto.example.json).
+// ServiceConfig: complete service configuration, loaded from a JSON file
+// (see config/morfphoto.example.json).
 //
-// Reglages globaux propres au service.
+// Service-wide settings.
 // -----------------------------------------------------------------------------
 struct ServiceConfig {
     QString appName    = QStringLiteral("morfPhoto");
-    QString instanceId;                              // defaut = appName@hostname
+    QString instanceId;                              // default = appName@hostname
 
-    // Port reserve de morfPhoto dans le bloc de service (8787-8799), enregistre
-    // dans 'ports.allocations' de morfTools/ecosystem.json. C'est le defaut
-    // COMPILE : il s'applique quand aucun fichier de configuration n'est trouve.
-    quint16 httpPort    = 8793;                      // 0 => pas de serveur HTTP
+    // Reserved port for morfPhoto in the service block (8787-8799), recorded in
+    // `ports.allocations` in morfTools/ecosystem.json. This is the COMPILED default,
+    // used when no configuration file is found.
+    quint16 httpPort    = 8793;                      // 0 => no HTTP server
     QString bindAddress = QStringLiteral("0.0.0.0");
 
-    // Cle d'API (Bearer) exigee sur /api/ ; vide = pas d'authentification.
-    // La variable d'environnement MORFPHOTO_API_KEY a priorite (voir HttpServer).
+    // Bearer API key required for /api/; empty means no authentication.
+    // The MORFPHOTO_API_KEY environment variable takes precedence (see HttpServer).
     QString apiKey;
 
-    // Annonce de presence sur le LAN via morfBeacon.
+    // LAN presence announcement through morfBeacon.
     bool    beaconEnabled    = true;
-    quint16 beaconUdpPort    = 45454;                // port du parc morfSystem
+    quint16 beaconUdpPort    = 45454;                // morfSystem network port
     int     beaconIntervalMs = 15000;
 
-    // Modules a activer.
+    // Modules to activate.
     QVector<ModuleDef> modules;
 
     static ServiceConfig fromJson(const QJsonObject& root) {

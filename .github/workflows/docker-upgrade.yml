@@ -2,9 +2,15 @@ name: Docker deployment compatibility
 
 on:
   workflow_dispatch:
+    inputs:
+      authenticate:
+        description: Authenticate to GHCR for a staged image
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   upgrade:
@@ -12,6 +18,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        if: inputs.authenticate
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Install fixture generator
         run: sudo apt-get update && sudo apt-get install -y imagemagick
       - name: Verify TLS catalog upgrade, rollback, and fresh install

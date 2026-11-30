@@ -14,76 +14,73 @@
 #include "morfphoto/PhotoTypes.h"
 
 // -----------------------------------------------------------------------------
-// Parcours du système de fichiers et garde-fou de périmètre.
+// Filesystem traversal and scope guard.
 //
-// Le triplet (path, size, mtime) décide seul si un fichier doit être retraité
-// (pas de hash tant qu'un besoin réel ne le justifie pas). Le scan ne lit JAMAIS
-// l'EXIF : il reste rapide (un stat par fichier), l'extraction vient après et
-// seulement pour les fichiers neufs ou modifiés.
+// The (path, size, mtime) tuple alone determines whether a file needs processing
+// (no hashing unless there is a demonstrated need). Scanning NEVER reads EXIF, so
+// it stays fast (one stat per file); extraction happens later and only for new or
+// modified files.
 //
-// Tolérance aux montages distants : une racine peut être un partage réseau
-// (SMB/CIFS, NFS...) qui disparaît en cours de passe. La couche FS reste
-// GÉNÉRIQUE (aucune notion de SMB) mais expose de quoi ne pas rester bloquée sur
-// une source muette : une sonde bornée dans le temps (probeAccessible) et un scan
-// qui dit s'il est allé au bout (ScanResult), interruptible en cours de route.
+// Remote mounts can disappear during a pass (SMB/CIFS, NFS, etc.). The filesystem
+// layer remains GENERIC (no SMB-specific behavior) while exposing bounded probes
+// (`probeAccessible`) and interruptible scans with a completion result (`ScanResult`),
+// so a silent source cannot block the service indefinitely.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
-// Résultat d'un parcours. `completed` distingue un scan mené jusqu'au bout de
-// façon fiable d'un scan interrompu (source devenue muette) : SEUL un scan
-// complet autorise ensuite un verdict de disparition (voir Indexer). Un scan
-// partiel ne doit jamais servir de référence pour marquer des fichiers absents.
+// Traversal result. `completed` distinguishes a reliable full scan from an interrupted
+// scan (for example, because the source stopped responding). ONLY a complete scan can
+// support a missing-file verdict (see Indexer). Never use a partial scan as the
+// reference for marking files missing.
 struct ScanResult {
     bool              completed = false;
     QVector<FileInfo> files;
 };
 
-// Classe une extension en type de fichier (RAW regroupés, reste explicite).
-// Classification DÉTERMINISTE (ne dépend que de l'extension), pas une analyse.
+// Classify a file extension (RAW formats are grouped; other types remain explicit).
+// DETERMINISTIC classification (based only on the extension), not analysis.
 bool isVideoExtension(const QString& extension);
 QString fileTypeFor(const QString& extension);
 
-// Normalise un chemin en absolu : canonique si le chemin existe (résout liens et
-// `..`), sinon nettoyage lexical (résout `..` textuellement).
+// Normalize a path to absolute form: canonicalize it if it exists (resolve symlinks and
+// `..`); otherwise clean it lexically (resolve `..` in the path string).
 QString normalizePath(const QString& path);
 
-// Normalise une liste de racines autorisées (en ignorant les entrées vides).
+// Normalize a list of allowed roots, ignoring empty entries.
 QStringList normalizeRoots(const QStringList& roots);
 
-// Vrai si un chemin déjà normalisé est situé sous une des racines normalisées.
+// True if a normalized path is under one of the normalized roots.
 bool isPathWithinNormalizedRoots(const QString& normalizedPath,
                                  const QStringList& normalizedRoots);
 
-// Vrai si `candidate` est situé sous une des racines autorisées. Empêche
-// PhotoHub (ou une requête forgée) de faire indexer un chemin arbitraire.
-// Vérifie l'ascendance sur chemins normalisés : un `..` ne peut pas s'échapper.
+// True if `candidate` is under one of the allowed roots. Prevents PhotoHub (or a forged
+// request) from indexing an arbitrary path. Checks ancestry on normalized paths so
+// `..` cannot escape the allowed scope.
 bool isWithinRoots(const QString& candidate, const QStringList& roots);
 
-// Vrai si `path` répond comme un dossier accessible dans le délai imparti.
-// Le stat potentiellement bloquant est déporté sur un thread détaché : si la
-// source ne répond pas, on cesse d'attendre au bout de `timeoutMs` au lieu de
-// rester figé le temps du timeout du montage (jusqu'à ~180 s en CIFS). Le thread
-// se termine seul quand l'appel finit par revenir ; on ne le tue jamais. Un
-// `timeoutMs <= 0` attend indéfiniment (à réserver aux chemins locaux sûrs).
+// True if `path` responds as an accessible directory within the timeout. The potentially
+// blocking stat runs on a detached thread. If the source stops responding, stop waiting
+// after `timeoutMs` instead of hanging for the mount timeout (up to about 180 s on CIFS).
+// The thread exits on its own if the call eventually returns; it is never killed.
+// `timeoutMs <= 0` waits indefinitely (use only for safe local paths).
 bool probeAccessible(const QString& path, int timeoutMs);
 
-// Génère les FileInfo des fichiers image d'un dossier (récursif si demandé).
-// Un fichier illisible au stat est simplement ignoré.
+// Generate FileInfo entries for image files in a directory (recursive if requested).
+// Files whose stat fails are simply ignored.
 //
-// `stillAvailable`, s'il est fourni, est consulté périodiquement pendant le
-// parcours : dès qu'il renvoie false, le scan s'arrête et `completed` reste
-// false (source perdue en cours de route). Sans callback, le scan va toujours au
-// bout et `completed` vaut true. C'est le mécanisme qui borne le « ça a l'air
-// figé » sans imposer de deadline arbitraire à un gros parcours légitime.
-// `library` : relève aussi les sidecars `.xmp` et les formats image supplémentaires et les vidéos.
+// If supplied, `stillAvailable` is checked periodically during traversal. When it returns
+// false, scanning stops and `completed` remains false (the source was lost). Without
+// a callback, the scan always completes and `completed` is true. This bounds apparent
+// hangs without imposing an arbitrary deadline on a large, valid traversal.
+// `library` also discovers `.xmp` sidecars, additional image formats, and videos.
 ScanResult scanFolder(const QString& folder, bool recursive,
                       const std::function<bool()>& stillAvailable = {},
                       bool library = false);
 
-// Compte les fichiers image sans les charger en mémoire (pas d'EXIF, pas de
-// FileInfo). Utile aux tests et à un diagnostic ; l'indexation n'en fait plus
-// un parcours préalable (un walk à vide doublerait l'I/O). `completed` (si
-// fourni) reste false si `stillAvailable` interrompt le parcours.
+// Count image files without loading them into memory (no EXIF or FileInfo). Useful for
+// tests and diagnostics; indexing no longer does a separate count pass (an empty walk
+// would double I/O). If supplied, `completed` remains false when `stillAvailable`
+// interrupts traversal.
 qint64 countImageFiles(const QString& folder, bool recursive,
                        const std::function<bool()>& stillAvailable = {},
                        bool* completed = nullptr);

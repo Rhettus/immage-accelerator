@@ -16,19 +16,18 @@ namespace morfphoto {
 class IModule;
 
 // -----------------------------------------------------------------------------
-// ModuleFactory : fabrique un IModule a partir d'une declaration (ModuleDef).
+// ModuleFactory: creates an IModule from a declaration (ModuleDef).
 //
-// Point d'extension COMPILE-TIME. Pour ajouter un module : ecrire sa
-// classe (heritant d'IModule), ajouter une branche dans create() et son nom dans
-// knownTypes(). Rien d'autre a modifier.
+// Compile-time extension point. To add a module, implement an IModule subclass, add a
+// branch to create(), and list its name in knownTypes(). No other changes are needed.
 // -----------------------------------------------------------------------------
 namespace ModuleFactory {
 
-// Cree le module correspondant a `def`. nullptr si type inconnu / mal configure ;
-// `error` (optionnel) est alors renseigne.
+// Create the module described by `def`. Returns nullptr for an unknown or invalid type;
+// optionally sets `error` in that case.
 IModule* create(const ModuleDef& def, QString* error = nullptr, QObject* parent = nullptr);
 
-// Types de modules connus (ex. {"photo"}).
+// Known module types (e.g. {"photo"}).
 QStringList knownTypes();
 
 } // namespace ModuleFactory

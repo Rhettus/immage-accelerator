@@ -128,7 +128,7 @@ private:
     bool             m_library = false;
     int              m_exifWorkers = 1;
 
-    QMutex          m_runMutex;    // garde « une seule passe » (tryLock)
+    QMutex          m_runMutex;    // enforces “one pass at a time” (tryLock)
     mutable QMutex  m_stateMutex;  // protects observable state
     bool            m_indexing = false;
     QString         m_startedAt;

@@ -17,20 +17,19 @@
 #include "morfphoto/PhotoTypes.h"
 
 // -----------------------------------------------------------------------------
-// PhotoRepository : accès SQLite du domaine photo. Toutes les requêtes SQL vivent
-// ici, nulle part ailleurs. Le reste du code manipule des structs et du JSON,
-// jamais des lignes brutes : le jour où le schéma change, un seul fichier bouge.
+// PhotoRepository: SQLite access for the photo domain. All SQL queries live here and
+// nowhere else. The rest of the code handles structs and JSON, never raw rows, so a
+// schema change affects only this file.
 //
-// Concurrence : QSqlDatabase n'est pas partageable entre threads. Chaque dépôt
-// porte donc sa PROPRE connexion nommée, et un thread qui indexe crée son propre
-// dépôt (sa propre connexion vers le même fichier). SQLite en WAL laisse une
-// connexion écrire pendant que d'autres lisent. Un dépôt s'utilise dans le thread
-// qui l'a ouvert.
+// Concurrency: QSqlDatabase cannot be shared between threads. Each repository therefore
+// owns its OWN named connection, and the indexing thread creates its own repository
+// (a separate connection to the same file). SQLite WAL allows one connection to write
+// while others read. Use each repository in the thread that opened it.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
-// Liste ordonnee des identifiants correspondant a un filtre bibliotheque,
-// mise en cache par PhotoModule pour servir toutes les pages en O(pageSize).
+// Ordered IDs matching a library filter, cached by PhotoModule to serve every page in
+// O(pageSize).
 struct LibraryIdList {
     QVector<int>        ids;
     QHash<int, QString> nonDefaultMatched;   // file_id -> GROUP_CONCAT(version) si != "0"
@@ -41,21 +40,21 @@ public:
     explicit PhotoRepository(QString connectionName);
     ~PhotoRepository();
 
-    // Ouvre la connexion, pose les PRAGMA et applique les migrations en attente.
-    // En mode readOnly, ouvre avec QSQLITE_OPEN_READONLY sans créer le dossier ni migrer.
+    // Opens the connection, sets PRAGMAs, and applies pending migrations.
+    // In read-only mode, use QSQLITE_OPEN_READONLY without creating the directory or migrating.
     bool open(const QString& dbPath, bool readOnly = false);
     void close();
     bool isOpen() const;
     qint64 dataVersion();
     QString catalogRevision();
-    QString openError() const { return m_openError; }  // detail si open() a echoue
+    QString openError() const { return m_openError; }  // details if open() failed
 
-    // --- Transactions par lot (indexation) ---
+    // --- Batch transactions (indexing) ---
     bool beginTransaction();
     bool commitTransaction();
     void rollbackTransaction();
 
-    // --- Dossiers (sélections) ---
+    // --- Folders (selections) ---
     int  addFolder(const QString& path, const QString& rootPath, const QVariant& label,
                    bool recursive, bool removable, const QVariant& volumeLabel,
                    const QString& addedAt);
@@ -66,51 +65,50 @@ public:
     bool getFolder(int folderId, FolderRow* out = nullptr);
     QJsonArray listFoldersDetail();
     void setFolderEnabled(int folderId, bool enabled);
-    // Réglages du support amovible d'une sélection (drapeau + libellé de volume).
+    // Removable-media settings for a selection (flag and volume label).
     void setFolderMedia(int folderId, bool removable, const QVariant& volumeLabel);
-    // Sortir (ou réintégrer) une sélection des analyses sans effacer ses données.
+    // Exclude or restore a selection in analytics without erasing its data.
     void setFolderAnalyticsExcluded(int folderId, bool excluded);
     void softDeleteFolder(int folderId, const QString& now);
     void restoreFolder(int folderId);
-    // Id d'un dossier par son chemin (UNIQUE), -1 si absent. *deleted indique s'il
-    // est actuellement retiré (deleted_at non NULL). Sert à gérer proprement le
-    // ré-ajout d'un chemin déjà connu.
+    // Get a folder ID by its UNIQUE path, or -1 if absent. *deleted reports whether it
+    // is currently retired (deleted_at is not NULL). Used to handle re-adding a known path.
     int  folderIdByPath(const QString& path, bool* deleted = nullptr);
 
-    // --- Fichiers : verdict et écritures d'indexation ---
+    // --- Files: classification and indexing writes ---
     KnownFiles existingFilesInFolder(int folderId);
     KnownFiles existingFilesInScope(int folderId, const QString& path, bool recursive);
     int  insertFile(int folderId, const FileInfo& info, const ExifData& exif,
-                    bool exifOk, const QString& now);   // id de la ligne créée
+                    bool exifOk, const QString& now);   // ID of the created row
     void updateFile(int fileId, const FileInfo& info, const ExifData& exif,
                     bool exifOk, const QString& now);
     void touchSeen(int fileId, const QString& now);
     void touchSeen(const QVector<int>& fileIds, const QString& now);
     void markMissing(const QVector<int>& fileIds, const QString& now);
 
-    // --- Contexte photographique par répertoire (morfphoto-context/2) ---
-    // Projection reconstructible des `.morfphoto.json`. Clé = le répertoire réel
-    // (files.directory). L'ABSENCE de fichier = absence de ligne (état « non qualifié »).
-    void upsertContext(const FolderContext& ctx);        // insert ou remplace la ligne du répertoire
-    void deleteContextRow(const QString& directory);     // retire la ligne (fichier disparu)
-    // mtime source connu par répertoire, pour rendre la découverte IDEMPOTENTE (ne
-    // relire un `.morfphoto.json` que s'il a changé). Chargé une fois par passe.
+    // --- Per-directory photographic context (morfphoto-context/2) ---
+    // Rebuildable projection of `.morfphoto.json` files, keyed by the real directory
+    // (`files.directory`). No file means no row (the “unqualified” state).
+    void upsertContext(const FolderContext& ctx);        // insert or replace the directory row
+    void deleteContextRow(const QString& directory);     // remove the row (file is gone)
+    // Known source mtime per directory for idempotent discovery (reread `.morfphoto.json`
+    // only if it changes). Loaded once per pass.
     QHash<QString, qint64> knownContextMtimes();
-    // Un répertoire contient-il au moins une photo PRÉSENTE ? Garde-fou de l'écriture
-    // de contexte (ne qualifier qu'un dossier réellement indexé).
+    // Does the directory contain at least one PRESENT photo? Guard context writes so only
+    // directories that are actually indexed can be qualified.
     bool directoryHasPhotos(const QString& directory);
-    // Liste les répertoires contenant des photos présentes + leur contexte (jointure).
-    // `statusFilter` vide = tous ; sinon "qualified" | "unqualified" | "invalid".
-    // Chaque entrée : { directory, label, photo_count, date, status, context, subject,
-    // motif, description, updated, warnings }. Moteur de l'écran de qualification PhotoHub.
+    // List directories with present photos and their context (joined).
+    // Empty `statusFilter` means all; otherwise "qualified", "unqualified", or "invalid".
+    // Each entry: { directory, label, photo_count, date, status, context, subject, motif,
+    // description, updated, warnings }. Drives PhotoHub's qualification screen.
     QJsonArray listContexts(const QString& statusFilter);
-    // Contexte d'UN répertoire, ou { directory, status:"unqualified" } s'il n'y en a pas.
+    // Context for ONE directory, or { directory, status:"unqualified" } if none exists.
     QJsonObject getContext(const QString& directory);
 
-    // --- Bibliothèque (EXIF + XMP réunis, voir LibraryMetadata.h) ---
-    QHash<int, QString> libraryFingerprints(int folderId);   // id de fichier -> empreinte
+    // --- Library (EXIF + XMP combined; see LibraryMetadata.h) ---
+    QHash<int, QString> libraryFingerprints(int folderId);   // file ID -> fingerprint
     QHash<int, QString> libraryFingerprintsInScope(int folderId, const QString& path, bool recursive);
-    ExifData libraryBase(int fileId);                        // ce que l'image elle-même contient
+    ExifData libraryBase(int fileId);                        // what the image itself contains
     void storeLibrary(int fileId, const QString& fingerprint, const LibraryFileLabels& labels,
                       const QVector<LibraryVersion>& versions);
     QJsonObject libraryList(const LibraryFilter& filter, int page, int pageSize,
@@ -128,31 +126,30 @@ public:
     QJsonObject libraryPhoto(int fileId, bool* found);
     QJsonArray libraryPhotos(const QVector<int>& fileIds, bool withRaw);
 
-    // --- Flux de changements (delta) pour les miroirs locaux ---
-    // Identite du catalogue et plus haut numero attribue, lus dans UNE transaction.
+    // --- Change feed (delta) for local mirrors ---
+    // Catalog identity and highest assigned sequence, read in ONE transaction.
     bool changeState(QString* catalogId, qint64* highWater);
-    // Changements strictement apres le curseur (afterSeq, afterId), tries par
-    // (change_seq, id), dans une seule transaction de lecture. Objet vide si la base
-    // est illisible. Voir la description de /api/v1/library/changes.
+    // Changes strictly after (afterSeq, afterId), ordered by (change_seq, id), in one read
+    // transaction. Returns an empty object if the database cannot be read. See
+    // /api/v1/library/changes documentation.
     QJsonObject libraryChanges(qint64 afterSeq, qint64 afterId, int limit);
 
-    // --- Passes d'indexation ---
+    // --- Indexing passes ---
     int  startRun(const QString& mode, const QString& trigger, const QString& startedAt);
     void finishRun(int runId, const QString& state, const RunCounts& counts,
                    const QString& finishedAt);
     void logError(int runId, const QVariant& path, const QString& stage,
                   const QString& message, const QString& when);
 
-    // --- Lectures pour l'API ---
+    // --- API reads ---
     QJsonObject summary();
     QJsonObject catalogCounts();
-    // Compteurs LEGERS pour /status (3 COUNT simples, sans DISTINCT ni sous-requete).
+    // LIGHTWEIGHT counters for /status (three simple COUNT queries, no DISTINCT or subquery).
     QJsonObject statusCounts();
     QJsonObject listPhotos(const QVariantMap& filters, int page, int pageSize);
-    // Echantillon REPRESENTATIF d'un dossier pour l'apercu : `count` chemins repartis
-    // sur toute la journee (pas les N premiers), et dedupliques par radical (nom sans
-    // extension) pour ne pas prendre le RAW ET le JPEG d'une meme prise. Voir la note
-    // dans PhotoRepository.cpp.
+    // REPRESENTATIVE folder sample for previews: `count` paths distributed across the
+    // whole day (not just the first N), with duplicates removed by filename stem so both
+    // RAW and JPEG from one capture are not included. See the note in PhotoRepository.cpp.
     QStringList directorySample(const QString& directory, int count);
     QJsonObject getPhoto(int fileId, bool* found);
     QJsonArray  distinctCameras();
@@ -163,32 +160,31 @@ public:
     QVector<QPair<qint64, QString>> thumbnailCandidates(qint64 afterId, int limit);
     qint64 lastPhotoId();
 
-    // Export compact des colonnes analytiques de toutes les photos PRESENTES, pour
-    // la couche d'analyse (morfAnalytics). Format colonnaire + dictionnaires pour
-    // les chaines repetees (boitier, objectif, type) : une seule reponse legere meme
-    // sur 20 000+ photos. Valeurs BRUTES, aucun regroupement ; les NULL sont
-    // preserves (distinguer valeur absente de valeur nulle, cf qualite des metadonnees).
+    // Compact export of analytical columns for all PRESENT photos for morfAnalytics. Uses a
+    // columnar format and dictionaries for repeated strings (camera, lens, type), keeping
+    // the response small even for 20,000+ photos. Values remain RAW, with no grouping;
+    // NULL values are preserved to distinguish absent from null metadata.
     QJsonObject photoDataset();
 
-    // --- Purge (suppression DÉFINITIVE, à distinguer du retrait doux) ---
-    // Efface RÉELLEMENT des lignes de la base (aucune restauration possible). Chaque
-    // méthode renvoie le nombre de fichiers supprimés. Destructif et volontaire :
-    // l'appelant (API + PhotoHub) confirme explicitement avant d'y recourir.
-    int purgeFolder(int folderId);            // fichiers du dossier + la sélection
-    int purgeByYear(int year);                // fichiers d'une année de prise de vue
-    int purgeByCamera(const QString& camera); // fichiers d'un boîtier
-    int purgeAll();                           // remise à zéro : fichiers, sélections, historique
+    // --- Purge (PERMANENT deletion, distinct from soft removal) ---
+    // Actually deletes database rows (cannot be restored). Each method returns the number
+    // of deleted files. This is destructive and explicit; callers (API and PhotoHub)
+    // confirm before invoking it.
+    int purgeFolder(int folderId);            // files in the folder and the selection
+    int purgeByYear(int year);                // files from a capture year
+    int purgeByCamera(const QString& camera); // files from a camera
+    int purgeAll();                           // reset files, selections, and history
 
 private:
     bool applyMigrations();
     QJsonArray distinct(const QString& column, const QString& label);
     QJsonArray libraryItems(const QVector<int>& fileIds, const QHash<int, QString>& matched, bool withRaw);
     QSqlDatabase db() const;
-    // Ecritures qui numerotent un changement : si aucune transaction du lot n'est
-    // ouverte, en ouvrir une propre (BEGIN IMMEDIATE) pour que le numero soit pris dans
-    // la transaction qui ecrit la ligne. beginOwn() distingue : deja dans une transaction
-    // du lot (Outer), transaction propre ouverte (Began), ouverture impossible (Failed :
-    // l'appelant n'ecrit rien, sinon numero et ligne seraient commites separement).
+    // Writes that assign a change sequence: if no batch transaction is open, start an
+    // independent BEGIN IMMEDIATE so the sequence is assigned in the same transaction
+    // that writes the row. beginOwn() distinguishes an existing batch transaction (Outer),
+    // a newly opened transaction (Began), and failure to open one (Failed). On failure,
+    // the caller must not write, or the sequence and row could commit separately.
     enum class Own { Outer, Began, Failed };
     bool beginImmediate();
     Own beginOwn();

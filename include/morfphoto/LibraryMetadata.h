@@ -15,29 +15,29 @@
 #include "morfphoto/PhotoTypes.h"
 
 // -----------------------------------------------------------------------------
-// Metadonnees de bibliotheque : EXIF et XMP reunis pour chaque version d'une photo.
+// Library metadata: EXIF and XMP combined for each version of a photo.
 //
-// Une photo porte une ou plusieurs VERSIONS (copies virtuelles darktable), chacune
-// avec son propre sidecar `.xmp`. morfPhoto les LIT seulement, sans jamais les ecrire.
-// Fonctions pures, sans base ni disque, pour rester testables.
+// A photo can have one or more VERSIONS (darktable virtual copies), each with its own
+// `.xmp` sidecar. morfPhoto only READS them and never writes to them. These are pure
+// functions with no database or disk access, so they remain easy to test.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
-// Proprietes d'un sidecar, cle = « prefixe:nom » (dc:subject, xmp:Rating...).
+// Sidecar properties, keyed by `prefix:name` (dc:subject, xmp:Rating, etc.).
 struct SidecarData {
     bool ok = false;
     QHash<QString, QStringList> properties;
 };
 
-// Une version d'une photo, une fois EXIF et XMP fusionnes.
+// A photo version after EXIF and XMP are combined.
 struct LibraryVersion {
     int         version = 0;
     bool        copy = false;
-    QString     sidecar;              // chemin du sidecar, vide s'il n'y en a pas
-    int         rating = 0;           // 0 a 5 ; 0 si rejetee
+    QString     sidecar;              // sidecar path, empty if there is none
+    int         rating = 0;           // 0 to 5; 0 if rejected
     bool        rejected = false;
-    int         labels = 0;           // rouge 1, jaune 2, vert 4, bleu 8, violet 16
-    QVariant    edited;               // bool, ou vide si inconnu
+    int         labels = 0;           // red 1, yellow 2, green 4, blue 8, purple 16
+    QVariant    edited;               // bool, or empty if unknown
     QVariant    takenAt;
     QVariant    latitude;
     QVariant    longitude;
@@ -48,11 +48,11 @@ struct LibraryVersion {
     QVariant    versionName;
     QVariant    publisher;
     QVariant    notes;
-    QStringList keywords;             // niveaux separes par « | »
+    QStringList keywords;             // levels separated by `|`
     QJsonObject rawXmp;
 };
 
-// Libelles d'un fichier, identiques a ceux que propose le client.
+// File labels, matching the values offered by the client.
 struct LibraryFileLabels {
     QString kind;
     QString extension;
@@ -65,7 +65,7 @@ struct LibraryFileLabels {
     QString shutter;
 };
 
-// Criteres de GET /api/v1/library. Listes vides = pas de filtre.
+// Filters for GET /api/v1/library. Empty lists mean no filter.
 struct LibraryFilter {
     int         minRating = 0;
     QString     rejected;             // "" | all | hide | only
@@ -73,27 +73,27 @@ struct LibraryFilter {
     int         labels = 0;
     bool        unlabeled = false;
     QStringList kinds, cameras, bodies, lenses, keywords, iso, aperture, focal, shutter;
-    QString     takenFrom, takenTo;   // AAAA-MM-JJ
+    QString     takenFrom, takenTo;   // YYYY-MM-DD
     QString     folderPath;
     bool        recursive = false;
     QString     filename;
 };
 
-// Extensions lues seulement quand la bibliotheque est activee.
+// Extensions read only when the library is enabled.
 bool isExtendedImageExtension(const QString& extension);
 
-// Rattache les sidecars d'un dossier a ses images et calcule leur empreinte.
+// Attach a directory's sidecars to its images and calculate their fingerprints.
 void assignSidecars(QVector<FileInfo>& files, const QHash<QString, QVector<SidecarRef>>& byDirectory);
 
 SidecarData parseSidecar(const QByteArray& bytes);
 
-// Fusionne un sidecar (ou aucun) avec ce que le fichier image contient.
+// Combine a sidecar (if present) with the metadata in the image file.
 LibraryVersion mergeVersion(int version, const QString& sidecarPath, const SidecarData* sidecar,
                             const ExifData& base);
 
 LibraryFileLabels fileLabels(const QString& filename, const ExifData& base);
 
-// Arrondi decimal identique au client : demi superieur sur la valeur binaire exacte.
+// Decimal rounding matches the client: half-up on the exact binary value.
 QString decimalLabel(double value, int places);
 QString shutterLabel(double seconds);
 

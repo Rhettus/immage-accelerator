@@ -41,7 +41,7 @@ trap cleanup EXIT
 
 mkdir -p "$PHOTOS_DIR" "$MORFPHOTO_THUMBNAIL_DIR" "$MORFPHOTO_CLIP_DIR"
 chmod 755 "$fixture"
-openssl req -quiet -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost -keyout "$MORFPHOTO_TLS_KEY_FILE" \
     -out "$MORFPHOTO_TLS_CERT_FILE"
 convert -size 48x32 xc:steelblue "$PHOTOS_DIR/test.jpg"
@@ -75,6 +75,12 @@ catalog="$(jq -er '.catalog_id | select(length > 0)' <<<"$before")"
 sequence="$(jq -er '.high_water | select(. > 0)' <<<"$before")"
 api "$thumbnail" > "$fixture/thumbnail.jpg"
 test -s "$fixture/thumbnail.jpg"
+for ((i = 0; i < 15; i++)); do
+    if api "$cached_thumbnail" > /dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
 api "$cached_thumbnail" | cmp "$fixture/thumbnail.jpg"
 
 verify_catalog() {

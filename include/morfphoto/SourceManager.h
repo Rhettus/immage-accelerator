@@ -13,18 +13,18 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// SourceManager : sources SMB POUSSEES par PhotoHub.
+// SourceManager: SMB sources PUSHED by PhotoHub.
 //
-// PhotoHub envoie {host, share, username, password, hostname}. morfPhoto indexe
-// des chemins LOCAUX : le helper privilegie monte le partage en cifs lecture
-// seule sous /mnt/photos_<slug>, ou slug derive du hostname Windows.
+// PhotoHub sends {host, share, username, password, hostname}. morfPhoto indexes LOCAL
+// paths; the privileged helper mounts the share read-only with CIFS under
+// /mnt/photos_<slug>, where slug is derived from the Windows hostname.
 //
-// Une machine = un slug = un montage = un .cred = une racine. Jamais de ressource
-// generique partagee (/mnt/photos, smb-photos.cred). L'IP sert uniquement a
-// joindre le partage, jamais a nommer la source.
+// One computer = one slug = one mount = one .cred file = one root. Never use a shared
+// generic resource (/mnt/photos, smb-photos.cred). The IP is only for connecting to
+// the share, never for naming the source.
 //
-// Le mot de passe ne transite qu'une fois jusqu'au helper (stdin). morfPhoto
-// ne le stocke pas. Metadonnees dans /var/lib/morfsystem/morfphoto/sources.json.
+// The password is sent to the helper once through stdin. morfPhoto does not store it.
+// Source metadata is kept in /var/lib/morfsystem/morfphoto/sources.json.
 // -----------------------------------------------------------------------------
 class SourceManager {
 public:
@@ -34,24 +34,23 @@ public:
 
     void load();
 
-    // Monte (ou revalide) une source. hostname = identite canonique (obligatoire,
-    // pas une IP). host = cible CIFS (IP ou nom resolvable). `writable` : source
-    // qualifiable, montee en lecture/ecriture pour que morfPhoto y ecrive le sidecar
-    // `.morfphoto.json` (jamais les photos) ; false = archive en lecture seule.
-    // *out recoit le rapport du helper (mountpoint, steps, restart_needed, ...).
+    // Mount or revalidate a source. hostname is the required canonical identity, not an IP.
+    // host is the CIFS target (IP or resolvable name). `writable` allows the source to
+    // be qualified by writing `.morfphoto.json` (never photos); false keeps an archive
+    // read-only. *out receives the helper report (mountpoint, steps, restart_needed, etc.).
     bool addSource(const QString& host, const QString& share, const QString& username,
                    const QString& password, const QString& hostname, bool writable,
                    QJsonObject* out, QString* error);
 
     QJsonArray  listSources() const;
 
-    // Present, droits, et verbe `probe` (setuid reel). Sans ca PhotoHub n'envoie
-    // pas le mot de passe.
+    // Check that the helper exists, has permissions, and can run its `probe` verb with
+    // real setuid privileges. PhotoHub will not send a password otherwise.
     bool helperReady(QJsonObject* out, QString* error) const;
     QStringList mountpoints() const;
 
-    // Redemarrage systemd via le helper, APRES reponse HTTP : le JSON a deja
-    // ete valide, le service doit le recharger. No-op hors Linux.
+    // Restart systemd through the helper AFTER the HTTP response: the JSON has already
+    // been validated and the service must reload it. No-op outside Linux.
     void scheduleServiceRestart() const;
 
 private:

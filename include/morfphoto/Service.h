@@ -17,14 +17,14 @@ class ModuleRegistry;
 class HttpServer;
 
 // -----------------------------------------------------------------------------
-// Service : facade qui cable tout a partir d'une ServiceConfig.
+// Service: facade that wires the service from a ServiceConfig.
 //
 //   config JSON
 //     -> modules (ModuleFactory) -> ModuleRegistry
 //     -> HttpServer (API)
-//     -> morfbeacon::Heartbeat (annonce de presence sur le LAN)
+//     -> morfbeacon::Heartbeat (LAN presence announcement)
 //
-// Seul objet manipule par le demon (service/main.cpp).
+// The only object manipulated by the daemon (service/main.cpp).
 // -----------------------------------------------------------------------------
 class Service : public QObject {
     Q_OBJECT

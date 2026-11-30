@@ -11,22 +11,22 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// Garde anti-CSRF des ecritures (specification commune du parc).
+// CSRF protection for write requests (shared service specification).
 //
-// Un navigateur envoie TOUJOURS `Origin` sur une ecriture cross-origin ; les clients
-// non-navigateur (PhotoHub, morfMonitor, curl) n'en envoient pas et passent. Une
-// ecriture dont l'Origin n'a pas le meme host:port que `Host` vient donc d'une page
-// tierce : a refuser (403 cross_origin_forbidden).
+// A browser ALWAYS sends `Origin` for a cross-origin write; non-browser clients
+// (PhotoHub, morfMonitor, curl) do not send it and are allowed. A write whose Origin
+// does not match the host:port in `Host` came from another site and must be rejected
+// (403 cross_origin_forbidden).
 // -----------------------------------------------------------------------------
 
-// Vrai pour POST, PUT, PATCH, DELETE.
+// True for POST, PUT, PATCH, and DELETE.
 inline bool isWriteMethod(const QByteArray& method) {
     return method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE";
 }
 
-// Vrai si l'ecriture doit etre refusee. `origin` vide = en-tete absent = client
-// non-navigateur. L'origine opaque « null » (iframe sandbox, file://) differe de Host
-// et est donc refusee.
+// True if the write must be rejected. Empty `origin` means no header, indicating a
+// non-browser client. The opaque `null` origin (sandboxed iframe, file://) differs
+// from Host and is therefore rejected.
 inline bool isCrossOriginWrite(const QByteArray& method, const QByteArray& origin,
                                const QByteArray& host) {
     if (!isWriteMethod(method) || origin.trimmed().isEmpty())
@@ -38,7 +38,7 @@ inline bool isCrossOriginWrite(const QByteArray& method, const QByteArray& origi
     return o != host.trimmed().toLower();
 }
 
-// Valeur d'un en-tete (insensible a la casse) dans le bloc d'en-tetes, ou vide.
+// Value of a header (case-insensitive) in the header block, or empty if absent.
 inline QByteArray headerValue(const QByteArray& headerBlock, const QByteArray& name) {
     const QByteArray prefix = name.toLower() + ":";
     for (const QByteArray& line : headerBlock.split('\n')) {

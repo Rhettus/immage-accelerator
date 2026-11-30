@@ -257,8 +257,7 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
     if (!probeAccessible(folder.rootPath, m_probeTimeoutMs)) {
         unavailableRoots.insert(folder.rootPath);
         m_repo->logError(runId, folder.rootPath, QStringLiteral("availability"),
-                         QStringLiteral("root unavailable when scan started "
-                                        "(source injoignable), selection ignoree"),
+                         QStringLiteral("root unavailable when scan started; selection skipped"),
                          nowIso());
         ++counts.unavailable;
         return true;
@@ -491,9 +490,7 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
     if (!scan.completed || !probeAccessible(folder.rootPath, m_probeTimeoutMs)) {
         unavailableRoots.insert(folder.rootPath);
         m_repo->logError(runId, folder.rootPath, QStringLiteral("availability"),
-                         QStringLiteral("root became unavailable during scan: "
-                                        "reconciliation partielle, aucun fichier marque "
-                                        "disparu"),
+                         QStringLiteral("root became unavailable during scan; no files were marked missing"),
                          nowIso());
         ++counts.unavailable;
         return true;

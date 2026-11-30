@@ -11,18 +11,18 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// Cle d'API partagee (`Authorization: Bearer <cle>`), optionnelle : sans cle
-// configuree, tout passe, pour ne casser aucun client existant du parc.
+// Optional shared API key (`Authorization: Bearer <key>`): without a configured key,
+// all requests pass through to preserve compatibility with existing clients.
 // -----------------------------------------------------------------------------
 
-// Vrai pour les routes metier, les seules protegees : /healthz, /status et /modules
-// restent ouverts pour que la supervision du parc continue de fonctionner.
+// True for API routes, the only protected routes. /healthz, /status, and /modules
+// remain open so service monitoring keeps working.
 inline bool isApiPath(const QByteArray& path) {
     return path.startsWith("/api/");
 }
 
-// Vrai si l'en-tete `Authorization` porte la cle attendue. On compare des empreintes
-// sur toute leur longueur : le temps de reponse ne renseigne ni sur la cle ni sur sa taille.
+// True if the `Authorization` header contains the expected key. Compare hashes over
+// their full length so response time does not reveal the key or its length.
 inline bool isAuthorized(const QByteArray& authorization, const QByteArray& apiKey) {
     if (apiKey.isEmpty())
         return true;

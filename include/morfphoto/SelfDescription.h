@@ -10,49 +10,48 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// fillAnnouncedDetail : renseigne le DETAIL annonce du service dans un
-// PresenceConfig, pour que morfbeacon::describeService le serialise dans /status.
+// fillAnnouncedDetail: fills the service's announced details in PresenceConfig so
+// morfbeacon::describeService can serialize them in /status.
 //
-// >>> Un service morfSystem se decrit pour le parc. Il se rend « bavard » d'une seule facon :
-// >>>   1. lister ici son API (methode, chemin, resume) ;
-// >>>   2. si -- et seulement si -- il expose une interface web, renseigner
-// >>>      pc.webUiPath / pc.webUiLabel / pc.webUiDescription (voir morfAnalytics
-// >>>      et morfMonitor). Sans interface, ne rien mettre : describeService
-// >>>      n'emettra alors que le bloc `api`, sans cle `web_ui` fantome.
-// >>>   3. appeler describeService dans HttpServer::buildStatusJson (fait plus bas).
+// >>> morfSystem services describe themselves to the service network in one way:
+// >>>   1. list the API here (method, path, summary);
+// >>>   2. only if the service has a web UI, set pc.webUiPath / pc.webUiLabel /
+// >>>      pc.webUiDescription (see morfAnalytics and morfMonitor). Leave them unset
+// >>>      otherwise; describeService will then emit only `api`, with no phantom `web_ui`.
+// >>>   3. call describeService in HttpServer::buildStatusJson (below).
 //
-// Point UNIQUE : le detail annonce est defini une seule fois, ici. Le heartbeat
-// morfBeacon, lui, reste maigre -- il annonce des CAPACITES, pas l'API -- donc
-// Service.cpp n'appelle pas cette fonction : le detail ne vit que dans /status.
+// Single source of truth: announced details are defined here. The morfBeacon heartbeat
+// remains small and advertises CAPABILITIES, not the API, so Service.cpp does not call
+// this function; details appear only in /status.
 //
-// En-tete (inline) : aucun fichier source ni entree CMake supplementaires.
+// Inline header: no extra source file or CMake entry is needed.
 inline void fillAnnouncedDetail(morfbeacon::PresenceConfig& pc) {
-    // API publique de morfPhoto. Les routes de cadre (/status, /healthz, /modules)
-    // ne sont pas listees : un observateur les connait deja par le protocole.
+    // Public API of Immage Accelerator. Standard service routes (/status, /healthz, /modules)
+    // are omitted because monitoring clients already know them from the protocol.
     pc.apiBasePath = QStringLiteral("/api/v1");
     pc.api = {
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos"),          QStringLiteral("liste paginee + filtree")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/{id}"),     QStringLiteral("fiche d'un fichier")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/summary"),  QStringLiteral("compteurs globaux")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/dataset"),  QStringLiteral("export compact pour l'analyse")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/cameras"),  QStringLiteral("boitiers distincts")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/lenses"),   QStringLiteral("objectifs distincts")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/focals"),   QStringLiteral("focales brutes distinctes")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/years"),    QStringLiteral("annees + comptes")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library"),         QStringLiteral("EXIF + XMP reunis, filtres (xmp.enabled)")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/changes"), QStringLiteral("delta du catalogue apres un curseur (after_seq, after_id, limit)")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/facets"),  QStringLiteral("valeurs filtrables et comptes")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/{id}"),    QStringLiteral("fiche complete d'une photo")},
-        {QStringLiteral("POST"),   QStringLiteral("/api/v1/index"),           QStringLiteral("declenche une passe (async)")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/index/status"),    QStringLiteral("etat d'indexation")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/roots"),           QStringLiteral("racines autorisees (lecture seule)")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/folders"),         QStringLiteral("selections surveillees")},
-        {QStringLiteral("POST"),   QStringLiteral("/api/v1/folders"),         QStringLiteral("declare une selection (sous racine)")},
-        {QStringLiteral("PATCH"),  QStringLiteral("/api/v1/folders/{id}"),    QStringLiteral("active / desactive")},
-        {QStringLiteral("DELETE"), QStringLiteral("/api/v1/folders/{id}"),    QStringLiteral("retrait doux (historique conserve)")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/sources"),         QStringLiteral("sources SMB poussees")},
-        {QStringLiteral("GET"),    QStringLiteral("/api/v1/sources/ready"),   QStringLiteral("helper privilegie demarrable")},
-        {QStringLiteral("POST"),   QStringLiteral("/api/v1/sources"),         QStringLiteral("monte un partage sous /mnt/photos_<hostname>")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos"),          QStringLiteral("paginated and filtered list")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/{id}"),     QStringLiteral("file details")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/summary"),  QStringLiteral("global counts")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/dataset"),  QStringLiteral("compact export for analysis")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/cameras"),  QStringLiteral("distinct cameras")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/lenses"),   QStringLiteral("distinct lenses")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/focals"),   QStringLiteral("distinct raw focal lengths")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/photos/years"),    QStringLiteral("years and counts")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library"),         QStringLiteral("combined EXIF + XMP, filters (xmp.enabled)")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/changes"), QStringLiteral("catalog delta after a cursor (after_seq, after_id, limit)")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/facets"),  QStringLiteral("filterable values and counts")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/library/{id}"),    QStringLiteral("complete photo details")},
+        {QStringLiteral("POST"),   QStringLiteral("/api/v1/index"),           QStringLiteral("trigger an async indexing pass")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/index/status"),    QStringLiteral("indexing status")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/roots"),           QStringLiteral("allowed roots (read-only)")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/folders"),         QStringLiteral("monitored selections")},
+        {QStringLiteral("POST"),   QStringLiteral("/api/v1/folders"),         QStringLiteral("register a selection (under a root)")},
+        {QStringLiteral("PATCH"),  QStringLiteral("/api/v1/folders/{id}"),    QStringLiteral("enable / disable")},
+        {QStringLiteral("DELETE"), QStringLiteral("/api/v1/folders/{id}"),    QStringLiteral("soft removal (history retained)")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/sources"),         QStringLiteral("pushed SMB sources")},
+        {QStringLiteral("GET"),    QStringLiteral("/api/v1/sources/ready"),   QStringLiteral("privileged helper, startable")},
+        {QStringLiteral("POST"),   QStringLiteral("/api/v1/sources"),         QStringLiteral("mount a share under /mnt/photos_<hostname>")},
     };
 }
 

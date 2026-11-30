@@ -9,14 +9,14 @@
 
 namespace morfphoto {
 
-// Version, injectee par CMake depuis le fichier VERSION.
+// Version injected by CMake from the VERSION file.
 #ifndef MORFPHOTO_VERSION
 #  define MORFPHOTO_VERSION "dev"
 #endif
 
 inline QString version() { return QStringLiteral(MORFPHOTO_VERSION); }
 
-// Version du protocole HTTP/JSON expose (a incrementer si l'API change).
+// Exposed HTTP/JSON protocol version (increment if the API changes).
 inline constexpr const char* kProtocol = "morfphoto/1";
 
 } // namespace morfphoto

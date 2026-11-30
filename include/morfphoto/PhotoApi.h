@@ -9,12 +9,12 @@
 #include <QString>
 
 // -----------------------------------------------------------------------------
-// PhotoApi : routage du contrat public /api/v1, branché sur le PhotoModule.
+// PhotoApi: routes the public /api/v1 contract to PhotoModule.
 //
-// Cette couche ne contient aucun métier ni SQL : elle valide les paramètres,
-// appelle le module (la façade du domaine), sérialise le résultat. Le serveur
-// HTTP générique lui délègue toute requête sous /api/. Corps d'erreur uniforme
-// { "error": "...", "detail": "..." }, codes HTTP standards.
+// This layer contains no domain logic or SQL: it validates parameters, calls the module
+// (the domain facade), and serializes the result. The generic HTTP server delegates
+// all /api/ requests here. Errors use the consistent body { "error": "...",
+// "detail": "..." } and standard HTTP status codes.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
@@ -24,17 +24,17 @@ class PhotoApi {
 public:
     struct Result {
         int        code;
-        QByteArray body;   // JSON UTF-8 par defaut, ou binaire (voir contentType)
-        // Type MIME de la reponse. JSON par defaut ; certaines routes renvoient du
-        // binaire (ex. une vignette image/jpeg). Le serveur HTTP l'utilise tel quel.
+        QByteArray body;   // UTF-8 JSON by default, or binary (see contentType)
+        // MIME type of the response. JSON by default; some routes return binary data
+        // (e.g. an image/jpeg thumbnail). The HTTP server uses this value as-is.
         QByteArray contentType = QByteArrayLiteral("application/json; charset=utf-8");
-        // ETag (avec guillemets) de la reponse, vide si la route n'en pose pas.
+        // ETag (including quotes) for the response, empty if the route does not set one.
         QByteArray etag;
     };
 
     explicit PhotoApi(PhotoModule* module);
 
-    // Route une requête déjà réduite au chemin (sans query) + la query brute.
+    // Route a request whose path has already been separated from its raw query string.
     Result handle(const QByteArray& method, const QString& path,
                   const QString& queryString, const QByteArray& body);
 

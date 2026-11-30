@@ -133,39 +133,38 @@ int main(int argc, char** argv) {
         configPath = findDefaultConfig();
 
     if (configPath.isEmpty()) {
-        err() << "Aucune configuration trouvee : demarrage avec un module 'photo' sans racine. "
-                 "Fournir --config pour indexer une phototheque.\n";
+        err() << "No configuration found: starting with a module 'photo' with no roots. "
+                 "Pass --config to index a photo library.\n";
         config = fallbackConfig();
     } else {
         QString error;
         QJsonObject base;
         if (!readJsonObject(configPath, /*required=*/true, &base, &error)) {
-            err() << "Erreur de configuration : " << error << '\n';
+            err() << "Configuration error: " << error << '\n';
             return 2;
         }
-        out() << "Configuration chargee : " << configPath << '\n';
+        out() << "Loaded configuration: " << configPath << '\n';
 
-        // SUPERPOSITION (doctrine FILESYSTEM.md) : la config admin de /etc reste la
-        // reference en lecture seule ; les preferences modifiees a l'execution
-        // (UI web) vivent dans l'etat et sont appliquees PAR-DESSUS. Absence de
-        // surcharges = cas normal, pas une erreur.
+        // LAYERING (FILESYSTEM.md convention): admin config under /etc remains the
+        // read-only base; preferences changed at runtime (web UI) live in state and
+        // are layered on top. No overrides is the normal case, not an error.
         const QString overridePath = morfphoto::Paths::overrideConfigFile(kServiceName);
         QJsonObject overrides;
         if (!readJsonObject(overridePath, /*required=*/false, &overrides, &error)) {
-            err() << "Surcharges ignorees (" << overridePath << ") : " << error << '\n';
+            err() << "Ignoring overrides (" << overridePath << "): " << error << '\n';
         } else if (!overrides.isEmpty()) {
             mergeInto(base, overrides);
-            out() << "Surcharges appliquees : " << overridePath << '\n';
+            out() << "Applied overrides: " << overridePath << '\n';
         }
         config = ServiceConfig::fromJson(base);
     }
 
-    // Appliquer apres les surcharges persistantes pour conserver l'isolation du proxy.
+    // Apply after persistent overrides to preserve proxy isolation.
     if (parser.isSet(loopbackOpt)) {
         bool valid = false;
         const quint16 port = parser.value(loopbackOpt).toUShort(&valid);
         if (!valid || port == 0) {
-            err() << "Port invalide pour --loopback-http-port (1-65535).\n";
+            err() << "Invalid port for --loopback-http-port (1-65535).\n";
             return 2;
         }
         config.httpPort = port;
@@ -174,18 +173,18 @@ int main(int argc, char** argv) {
 
     morfphoto::Service service(config);
     for (const QString& w : service.warnings())
-        err() << "Avertissement : " << w << '\n';
+        err() << "Warning: " << w << '\n';
 
     if (!service.start()) {
-        err() << "Le serveur HTTP n'a pas pu ecouter sur le port "
-              << config.httpPort << " (deja utilise ?).\n";
+        err() << "HTTP server could not listen on port "
+              << config.httpPort << " (already in use?).\n";
         return 3;
     }
 
     out() << "Immage Accelerator v" << morfphoto::version() << " started: "
           << service.moduleCount() << " module(s), API http://"
           << config.bindAddress << ':' << service.httpPort()
-          << "/  (GET /status /healthz ; GET /api/v1/photos ; POST /api/v1/index)\n";
+          << "/ (GET /status, /healthz; GET /api/v1/photos; POST /api/v1/index)\n";
     out().flush();
 
     return app.exec();

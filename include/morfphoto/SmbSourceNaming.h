@@ -10,23 +10,23 @@
 
 namespace morfphoto {
 
-// ATTENTION : `$` seul accepte aussi une fin de ligne finale en Qt/PCRE. Les controles
-// ci-dessous passent par anchoredPattern() (debut/fin de chaine stricts) : aucune fin de
-// ligne tolerable dans un slug, un hote ou un chemin de montage envoyes a un helper root.
+// WARNING: a bare `$` also matches a final newline in Qt/PCRE. The checks below use
+// anchoredPattern() for strict start/end matching, so a slug, host, or mount path sent
+// to the root helper cannot contain a trailing newline.
 
 // -----------------------------------------------------------------------------
-// Identite canonique d'une source SMB poussee par PhotoHub.
+// Canonical identity for an SMB source pushed by PhotoHub.
 //
-// Une machine source = un hostname = un slug = un partage Windows = un point
-// de montage = un fichier de credentials = une racine morfPhoto. Le slug est
-// derive du hostname Windows (ASUS-DEV -> asus-dev), jamais de l'adresse IP :
-// l'IP peut changer, le nom de machine est l'identite.
+// A source computer has one hostname, slug, Windows share, mount point, credentials
+// file, and morfPhoto root. Derive the slug from the Windows hostname
+// (ASUS-DEV -> asus-dev), never from the IP: the IP can change, but the computer
+// name is its identity.
 //
-// Convention (identique cote helper privilegie et cote service) :
+// Convention (same in the privileged helper and service):
 //   /mnt/photos_<slug>
 //   /etc/morfsystem/smb-photos-<slug>.cred
-// Les anciens montages /mnt/photos ou /mnt/photos-<hote> ne sont pas migrés
-// automatiquement : cette convention s'applique aux nouvelles configs.
+// Legacy mounts /mnt/photos and /mnt/photos-<host> are not migrated automatically;
+// this convention applies to new configurations.
 // -----------------------------------------------------------------------------
 
 inline QString hostnameSlug(const QString& raw) {
@@ -60,8 +60,8 @@ inline QString credentialsPathForSlug(const QString& slug) {
 }
 
 inline bool isManagedMountpoint(const QString& path) {
-    // Nouveaux points de montage (underscore) ET anciens (tiret) : le helper
-    // peut demonter un legacy, mais n'en cree plus.
+    // New (underscore) AND legacy (hyphen) mount points: the helper can unmount a legacy
+    // path but no longer creates one.
     static const QRegularExpression re(
         QRegularExpression::anchoredPattern(QStringLiteral("/mnt/photos[_-][a-z0-9][a-z0-9._-]*")));
     return re.match(path).hasMatch();

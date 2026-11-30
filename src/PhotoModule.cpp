@@ -1698,7 +1698,7 @@ QJsonObject PhotoModule::getContext(const QString& directory) const {
 bool PhotoModule::putContext(const QString& directory, const QString& context,
                              const QString& subject, const QVariant& motif,
                              const QVariant& description, QJsonObject* out, QString* error) {
-    if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
+    if (!m_readRepo) { if (error) *error = QStringLiteral("database is not open"); return false; }
 
     // Write .morfphoto.json only within an allowed root.
     if (matchingRoot(directory).isEmpty()) {
@@ -1947,7 +1947,7 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
 }
 
 bool PhotoModule::deleteContext(const QString& directory, QJsonObject* out, QString* error) {
-    if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
+    if (!m_readRepo) { if (error) *error = QStringLiteral("database is not open"); return false; }
     if (matchingRoot(directory).isEmpty()) {
         if (error) *error = QStringLiteral("directory %1 is not under an allowed root").arg(directory);
         return false;
@@ -2064,7 +2064,7 @@ bool PhotoModule::addFolder(const QString& path, const QVariant& label, bool rec
         if (error) *error = QStringLiteral("directory %1 is not under an allowed root").arg(path);
         return false;
     }
-    if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
+    if (!m_readRepo) { if (error) *error = QStringLiteral("database is not open"); return false; }
 
     // Each path is unique. Restore removed paths and report whether an
     // existing path is already monitored before attempting to insert.
@@ -2127,7 +2127,7 @@ QJsonObject PhotoModule::purge(const QString& scope, const QVariant& value) {
     QJsonObject o;
     o["scope"] = scope;
     if (!m_readRepo) {
-        o["error"] = QStringLiteral("base non ouverte");
+        o["error"] = QStringLiteral("database is not open");
         return o;
     }
     // Refuse purge during indexing to prevent concurrent writes.

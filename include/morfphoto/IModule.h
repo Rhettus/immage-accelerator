@@ -12,18 +12,17 @@
 namespace morfphoto {
 
 // -----------------------------------------------------------------------------
-// IModule : LE point d'extension du service. C'est ICI que vit le METIER.
+// IModule: the service extension point. This is where domain behavior lives.
 //
-// Un "module" est une unite enfichable du service : un capteur (comme dans
-// morfSensor), une destination de notification (comme dans morfNotify), une
-// tache de collecte, etc. Chaque module :
-//   - porte un id() unique et un type() (identifiant de fabrique) ;
-//   - demarre / s'arrete proprement (start / stop) ;
-//   - expose son etat courant en JSON (statusJson), agrege dans /modules ;
-//   - signale ses mises a jour (updated) pour une reaction eventuelle.
+// A module is a pluggable service unit: a sensor (as in morfSensor), a notification
+// destination (as in morfNotify), a collection task, etc. Each module:
+//   - has a unique id() and a type() (factory identifier);
+//   - starts and stops cleanly (start / stop);
+//   - exposes its current JSON state through statusJson(), aggregated at /modules;
+//   - signals updates (updated) so observers can react if needed.
 //
-// Pour ajouter un module : creer une sous-classe d'IModule et l'enregistrer
-// dans ModuleFactory. Voir PhotoModule pour l'implementation de reference.
+// To add a module, subclass IModule and register it in ModuleFactory. See
+// PhotoModule for the reference implementation.
 // -----------------------------------------------------------------------------
 class IModule : public QObject {
     Q_OBJECT
@@ -35,28 +34,27 @@ public:
     QString id() const   { return m_id; }
     QString type() const { return m_type; }
 
-    // Demarre le module. false si l'initialisation echoue immediatement ; un
-    // module peut aussi demarrer "en attente" et devenir operationnel plus tard.
+    // Start the module. Returns false if initialization fails immediately. A module may
+    // also start in a pending state and become operational later.
     virtual bool start() = 0;
 
-    // Arrete proprement (ferme fichiers/sockets, stoppe timers).
+    // Stop cleanly (close files and sockets, stop timers).
     virtual void stop() = 0;
 
-    // Etat courant du module, expose via l'API HTTP (/modules). Toujours sur,
-    // meme avant toute activite. Format libre, propre a votre metier.
+    // Current module state, exposed through the HTTP API (/modules). Always present,
+    // even before any activity. The format is domain-specific.
     virtual QJsonObject statusJson() const = 0;
 
-    // Activite EN COURS du module, selon le contrat generique `activity/1`
-    // (morfSystem/docs/CONTRAT-ACTIVITE.md). Un module qui effectue un travail
-    // long ou identifiable (indexation, collecte, compilation...) renvoie ici un
-    // objet decrivant ce qu'il fait : { type, state, started_at, current, total,
-    // progress_percent, detail }. Rien en cours => objet vide (defaut).
-    // Expose de facon optionnelle dans /status (jamais dans le heartbeat beacon)
-    // et lu en temps reel par morfMonitor.
+    // Current module activity, following the generic `activity/1` contract
+    // (morfSystem/docs/CONTRAT-ACTIVITE.md). A module doing identifiable or long-running
+    // work (indexing, collection, compilation, etc.) returns an object describing the
+    // work: { type, state, started_at, current, total, progress_percent, detail }.
+    // No active work returns an empty object (the default). Exposed optionally in
+    // /status (never in the beacon heartbeat) and read live by morfMonitor.
     virtual QJsonObject activityJson() const { return {}; }
 
 signals:
-    // Emis quand l'etat du module change (facultatif a exploiter).
+    // Emitted when module state changes (optional for observers to use).
     void updated(const QString& id);
 
 private:

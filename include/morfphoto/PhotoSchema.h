@@ -9,29 +9,29 @@
 #include <QStringList>
 
 // -----------------------------------------------------------------------------
-// Schéma SQLite v1 du domaine photo (source de vérité du schéma).
+// SQLite schema v1 for the photo domain (the schema source of truth).
 //
-// Le numéro de schéma courant est porté par `PRAGMA user_version` : le dépôt
-// applique les migrations dont le numéro dépasse la version courante, puis scelle
-// la nouvelle version. Le driver SQLite exécute UNE instruction par requête ;
-// chaque migration est donc une liste d'instructions séparées.
+// The current schema number is stored in `PRAGMA user_version`: the repository
+// applies migrations newer than the current version, then records
+// the new version. The SQLite driver executes ONE statement per query;
+// each migration is therefore a list of separate statements.
 //
-// Souveraineté : les valeurs EXIF sont stockées BRUTES, jamais corrigées ni
-// regroupées. 49, 50 et 51 mm restent 49, 50 et 51. Un RAW et son JPEG sont deux
-// lignes distinctes : morfPhoto ne décide jamais qu'ils sont un même déclenchement
-// (c'est le rôle de la couche d'analyse, ailleurs).
+// Data integrity: EXIF values are stored RAW, never corrected or
+// grouped. 49, 50, and 51 mm remain 49, 50, and 51. A RAW and its JPEG are two
+// separate rows: morfPhoto never decides that they are the same shutter press
+// (that is the analysis layer's responsibility).
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
 inline constexpr int kSchemaVersion = 12;
 
-// Instructions de la migration 001 (création initiale). La colonne calculée
-// `taken_year` permet de regrouper par année sans reparser la date à chaque fois.
+// Statements for migration 001 (initial creation). The generated column
+// `taken_year` enables grouping by year without reparsing the date each time.
 inline QStringList schemaV1Statements() {
     return {
-        // folders : les sélections que l'utilisateur demande à surveiller.
-        // Modèle hybride : /etc définit les RACINES AUTORISÉES, cette table ce que
-        // l'utilisateur demande effectivement, toujours sous une racine autorisée.
+        // folders: the selections the user asks to monitor.
+        // Hybrid model: /etc defines the ALLOWED ROOTS; this table records what
+        // the user actually requests, always under an allowed root.
         QStringLiteral(
             "CREATE TABLE folders ("
             "  id            INTEGER PRIMARY KEY,"
@@ -45,8 +45,8 @@ inline QStringList schemaV1Statements() {
             "  last_scan_at  TEXT"
             ")"),
 
-        // files : le cœur. Une ligne par fichier présent sur le disque. Le triplet
-        // (path, size, mtime) suffit à décider d'un retraitement (pas de hash).
+        // files: the core. One row per file currently on disk. The tuple
+        // (path, size, mtime) is enough to decide whether to reprocess (no hash).
         QStringLiteral(
             "CREATE TABLE files ("
             "  id                    INTEGER PRIMARY KEY,"
@@ -90,7 +90,7 @@ inline QStringList schemaV1Statements() {
         QStringLiteral("CREATE INDEX idx_files_lens   ON files(lens)"),
         QStringLiteral("CREATE INDEX idx_files_type   ON files(file_type)"),
 
-        // index_runs : historique des passes (progression, compteurs, déclencheur).
+        // index_runs: history of passes (progress, counters, trigger).
         QStringLiteral(
             "CREATE TABLE index_runs ("
             "  id            INTEGER PRIMARY KEY,"
@@ -106,7 +106,7 @@ inline QStringList schemaV1Statements() {
             "  errors_count  INTEGER NOT NULL DEFAULT 0"
             ")"),
 
-        // index_errors : erreurs par fichier, jamais avalées en silence.
+        // index_errors: per-file errors, never silently swallowed.
         QStringLiteral(
             "CREATE TABLE index_errors ("
             "  id          INTEGER PRIMARY KEY,"
@@ -119,42 +119,42 @@ inline QStringList schemaV1Statements() {
     };
 }
 
-// Migration 002 : distinguer un dossier RETIRÉ (suppression douce) d'un dossier
-// simplement désactivé. Jusque-là les deux valaient `enabled = 0`, donc PhotoHub
-// ne pouvait pas les séparer. `deleted_at` est NULL tant que le dossier est
-// surveillé (actif ou en pause) et horodaté au moment du retrait doux. La donnée
-// n'est jamais supprimée : un dossier retiré peut être restauré.
+// Migration 002: distinguish a REMOVED folder (soft deletion) from one
+// that is merely disabled. Previously, both had `enabled = 0`, so PhotoHub
+// could not tell them apart. `deleted_at` is NULL while the folder is
+// monitored (active or paused), and timestamped when soft-removed. The data
+// is never deleted: a removed folder can be restored.
 inline QStringList schemaV2Statements() {
     return {
         QStringLiteral("ALTER TABLE folders ADD COLUMN deleted_at TEXT"),
     };
 }
 
-// Migration 003 : rendre visible une passe INTERROMPUE par une source indisponible.
-// Une racine réseau (SMB/CIFS, NFS...) valide au départ peut disparaître pendant
-// une passe. On ne marque alors AUCUN fichier disparu (un scan partiel n'est pas
-// une référence fiable) : on compte les sélections sautées ici, et `index_runs.state`
-// vaut alors 'interrupted' au lieu de 'done'. Colonne additive, valeur 0 par défaut
-// pour tout l'historique existant.
+// Migration 003: expose a pass INTERRUPTED by an unavailable source.
+// A network root (SMB/CIFS, NFS...) that was valid initially may disappear during
+// a pass. In that case, NO files are marked missing (a partial scan is not
+// a reliable reference); skipped selections are counted here, and `index_runs.state`
+// is set to 'interrupted' instead of 'done'. Additive column, default value 0
+// for all existing history.
 inline QStringList schemaV3Statements() {
     return {
         QStringLiteral("ALTER TABLE index_runs ADD COLUMN files_unavailable INTEGER NOT NULL DEFAULT 0"),
     };
 }
 
-// Migration 004 : gestion des SUPPORTS AMOVIBLES (CD/DVD, disques d'archive) et de
-// la portée d'analyse. Trois colonnes additives sur `folders` :
-//   - `removable` : la sélection vit sur un support qu'on retire (CD gravé rangé sur
-//     une étagère). Son absence est NORMALE : une passe ne marque alors jamais ses
-//     fichiers disparus (l'archive reste dans la base, donc dans morfAnalytics, même
-//     support éjecté et même après un reboot). Voir Indexer::reconcileFolder.
-//   - `volume_label` : nom du support saisi par l'utilisateur (« PHOTOS-2015 »), pour
-//     reconnaître le disque d'une insertion à l'autre et l'étiqueter dans l'interface.
-//   - `analytics_excluded` : sortir une sélection des ANALYSES sans effacer ses
-//     données. Les fichiers restent indexés (consultables, restaurables), mais les
-//     agrégats analytiques (dataset, années, boîtiers, objectifs, focales) les
-//     ignorent. Réversible, non destructif - à distinguer de la purge.
-// Colonnes additives, valeurs par défaut neutres pour tout l'historique existant.
+// Migration 004: handle REMOVABLE MEDIA (CD/DVD, archive discs) and
+// analytics scope. Three additive columns on `folders`:
+//   - `removable`: the selection lives on removable media (a burned CD stored on
+//     a shelf). Its absence is NORMAL: a pass never marks its
+//     files as missing (the archive remains in the database and in morfAnalytics, even
+//     with the media ejected or after a reboot). See Indexer::reconcileFolder.
+//   - `volume_label`: user-entered media name ("PHOTOS-2015"), to
+//     recognize the disc between insertions and label it in the interface.
+//   - `analytics_excluded`: exclude a selection from ANALYTICS without deleting its
+//     data. Files remain indexed (browsable and restorable), but analytical
+//     aggregates (dataset, years, cameras, lenses, focal lengths) ignore them.
+//     Reversible and non-destructive; distinct from purging.
+// Additive columns with neutral defaults for all existing history.
 inline QStringList schemaV4Statements() {
     return {
         QStringLiteral("ALTER TABLE folders ADD COLUMN removable INTEGER NOT NULL DEFAULT 0"),
@@ -163,34 +163,34 @@ inline QStringList schemaV4Statements() {
     };
 }
 
-// Migration 005 : CONTEXTE PHOTOGRAPHIQUE par dossier (contrat morfphoto-context/2).
-// Chaque répertoire de photos peut porter un fichier `.morfphoto.json` (donnée
-// sémantique sur disque, source de vérité). Cette table en est la PROJECTION
-// reconstructible, clé = le répertoire réel (files.directory). Aucune colonne n'est
-// ajoutée à `files` : le contexte se joint par `files.directory = folder_contexts.directory`,
-// ce qui évite de réécrire des milliers de lignes `files` à chaque édition de contexte.
-// Deux dimensions INDÉPENDANTES : `context` (conditions/intention de la séance) et
-// `subject` (sujet dominant). Valeurs stockées BRUTES (une valeur hors vocabulaire est
-// conservée et signalée, jamais convertie). `status` distingue une lecture réussie
-// (ok) d'un JSON invalide (invalid, à réparer) ; l'ABSENCE de fichier = absence de
-// ligne (état « non qualifié », jamais stocké). `source_mtime` rend la découverte
-// idempotente (ne relire que si le fichier a changé). Colonnes/tables additives.
+// Migration 005: per-folder PHOTO CONTEXT (morfphoto-context/2 contract).
+// Each photo directory can contain a `.morfphoto.json` file (semantic
+// data on disk and the source of truth). This table is its REBUILDABLE
+// projection, keyed by the actual directory (files.directory). No column is
+// added to `files`: context is joined by `files.directory = folder_contexts.directory`,
+// avoiding rewrites of thousands of `files` rows on each context edit.
+// Two INDEPENDENT dimensions: `context` (conditions or intent of the session) and
+// `subject` (main subject). Values are stored RAW (an out-of-vocabulary value is
+// retained and reported, never converted). `status` distinguishes a successful read
+// (ok) from invalid JSON (invalid, needs repair); NO file means no
+// row ("unqualified" state, never stored). `source_mtime` makes discovery
+// idempotent (read again only if the file changed). Additive columns/tables.
 inline QStringList schemaV5Statements() {
     return {
         QStringLiteral(
             "CREATE TABLE folder_contexts ("
             "  directory     TEXT    PRIMARY KEY,"   // = files.directory
             "  schema        INTEGER,"
-            "  context       TEXT,"                  // valeur brute (peut etre hors vocabulaire)
-            "  subject       TEXT,"                  // valeur brute (idem)
+            "  context       TEXT,"                  // raw value (may be outside the vocabulary)
+            "  subject       TEXT,"                  // raw value (same applies)
             "  motif         TEXT,"
             "  description   TEXT,"
             "  created       TEXT,"
             "  updated       TEXT,"
-            "  source_mtime  INTEGER,"               // mtime du .morfphoto.json lu (idempotence)
+            "  source_mtime  INTEGER,"               // mtime of the .morfphoto.json file read (idempotence)
             "  status        TEXT    NOT NULL,"      // ok | invalid
             "  warnings      TEXT,"                  // future_schema, context_unknown, subject_unknown (CSV)
-            "  error         TEXT,"                  // detail de diagnostic si status = invalid
+            "  error         TEXT,"                  // diagnostic detail when status = invalid
             "  indexed_at    TEXT    NOT NULL"
             ")"),
         QStringLiteral("CREATE INDEX idx_ctx_context ON folder_contexts(context)"),
@@ -198,20 +198,20 @@ inline QStringList schemaV5Statements() {
     };
 }
 
-// Migration 006 : index composite (directory, state) sur `files`. summary() joint chaque
-// ligne de `folder_contexts` aux photos présentes de son répertoire (EXISTS corrélé) et
-// compte les répertoires distincts : sans cet index, chaque jointure balayait toute la
-// table. Sur une photothèque de plusieurs dizaines de milliers de fichiers, pendant une
-// indexation, /api/v1/photos/summary durait des minutes et bloquait le thread HTTP unique
-// (donc /status). Index seul : aucune donnée touchée, reconstructible.
+// Migration 006: composite index (directory, state) on `files`. summary() joins each
+// `folder_contexts` row to present photos in its directory (correlated EXISTS) and
+// counts distinct directories. Without this index, each join scanned the entire
+// table. For a photo library with tens of thousands of files, during an
+// indexing pass, /api/v1/photos/summary took minutes and blocked the single HTTP thread
+// (including /status). Index only: no data touched, rebuildable.
 inline QStringList schemaV6Statements() {
     return {
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_files_dir_state ON files(directory, state)"),
     };
 }
 
-// Migration 007 : BIBLIOTHÈQUE (EXIF + XMP réunis). Tables à part : `files` ne change pas,
-// donc les réponses existantes de l'API non plus. Reconstructible depuis les sidecars.
+// Migration 007: LIBRARY (EXIF + XMP combined). Separate tables: `files` is unchanged,
+// so existing API responses are unchanged too. Rebuildable from sidecars.
 inline QStringList schemaV7Statements() {
     return {
         QStringLiteral(
@@ -238,7 +238,7 @@ inline QStringList schemaV7Statements() {
             "  rating       INTEGER NOT NULL,"
             "  rejected     INTEGER NOT NULL,"
             "  labels       INTEGER NOT NULL,"
-            "  edited       INTEGER,"              // NULL = inconnu
+            "  edited       INTEGER,"              // NULL = unknown
             "  taken_at     TEXT,"
             "  latitude     REAL,"
             "  longitude    REAL,"
@@ -263,8 +263,8 @@ inline QStringList schemaV7Statements() {
     };
 }
 
-// Migration 008 : index composites et de filtrage pour accélérer les lectures et
-// les recherches de portée lors de l'indexation et des requêtes bibliothèque.
+// Migration 008: composite and filter indexes to speed up reads and
+// scope lookups during indexing and library queries.
 inline QStringList schemaV8Statements() {
     return {
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_files_folder_dir ON files(folder_id, directory)"),
@@ -276,8 +276,8 @@ inline QStringList schemaV8Statements() {
     };
 }
 
-// Migration 009 : index plein texte FTS5 trigram sur `files(filename)` pour
-// accélérer les recherches par sous-chaîne de nom de fichier, synchronisé par triggers.
+// Migration 009: FTS5 trigram full-text index on `files(filename)` to
+// speed up filename substring searches, synchronized by triggers.
 inline QStringList schemaV9Statements() {
     return {
         QStringLiteral(
@@ -304,8 +304,8 @@ inline QStringList schemaV9Statements() {
     };
 }
 
-// Migration 010 : index couvrants sur `files` et `library_versions` pour eviter
-// de lire les gros blobs `raw_exif` / `raw_xmp` lors des parcours catalogue et CLIP.
+// Migration 010: covering indexes on `files` and `library_versions` to avoid
+// reading large `raw_exif` / `raw_xmp` blobs during catalog and CLIP scans.
 inline QStringList schemaV10Statements() {
     return {
         QStringLiteral(
@@ -317,17 +317,17 @@ inline QStringList schemaV10Statements() {
     };
 }
 
-// Migration 011 : FLUX DE CHANGEMENTS (delta) pour les clients qui tiennent un miroir
-// local du catalogue. `meta` porte l'identite du catalogue (`catalog_id`, aleatoire,
-// cree une fois, tourne a la remise a zero) et le compteur `change_seq`. Chaque
-// ecriture REELLE d'une ligne de `files` y prend un numero, dans la meme transaction
-// d'ecriture que la modification : SQLite n'a qu'un ecrivain a la fois, donc l'ordre des
-// numeros est l'ordre des commits (jamais de compteur en memoire, il serait faux entre
-// la connexion d'indexation et la connexion de l'API). Les lignes existantes recoivent
-// des numeros distincts croissants (par id) et le compteur demarre apres eux.
-// `deleted_files` garde une pierre tombale par suppression DEFINITIVE (purge), posee
-// par un trigger pour couvrir tous les chemins de suppression. Si un id est recree
-// apres suppression (SQLite reutilise le plus grand rowid), la pierre tombale saute.
+// Migration 011: CHANGE FEED (delta) for clients maintaining a local catalog
+// mirror. `meta` stores the catalog identity (`catalog_id`, random,
+// created once and rotated on reset) and the `change_seq` counter. Each
+// REAL write to a `files` row gets a sequence number in the same write transaction
+// as the change: SQLite permits only one writer at a time, so sequence numbers follow
+// commit order (never use an in-memory counter; it would be wrong between the
+// indexing and API connections). Existing rows receive
+// distinct increasing numbers (by id), and the counter starts after them.
+// `deleted_files` keeps a tombstone for each PERMANENT deletion (purge), written
+// by a trigger to cover every deletion path. If an id is recreated
+// after deletion (SQLite reuses the largest rowid), its tombstone is removed.
 inline QStringList schemaV11Statements() {
     return {
         QStringLiteral("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)"),
@@ -358,8 +358,8 @@ inline QStringList schemaV11Statements() {
     };
 }
 
-// Migration 012 : enrichit la projection de la bibliothèque et republie les
-// fiches existantes sur le flux, même si le disque n'est pas encore accessible.
+// Migration 012: enrich the library projection and republish existing
+// records to the feed, even if the disk is not currently accessible.
 inline QStringList schemaV12Statements() {
     return {
         QStringLiteral("ALTER TABLE files ADD COLUMN original_width INTEGER"),
@@ -377,8 +377,8 @@ inline QStringList schemaV12Statements() {
     };
 }
 
-// Instructions à exécuter pour atteindre une version de schéma donnée. Le dépôt
-// applique dans l'ordre chaque version manquante (voir applyMigrations).
+// Statements to execute to reach a given schema version. The repository
+// applies each missing version in order (see applyMigrations).
 inline QStringList migrationStatements(int version) {
     switch (version) {
     case 1:  return schemaV1Statements();
