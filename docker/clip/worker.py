@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Loopback-only worker for the authenticated morfPhoto HTTP frontend."""
+"""Loopback-only worker for the authenticated Immage Accelerator HTTP frontend."""
 
 import json
 import os

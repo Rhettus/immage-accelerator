@@ -1,8 +1,6 @@
-# Deploy morfPhoto with Docker
+# Deploy Immage Accelerator with Docker
 
-*Read in another language: **English** (this document) · [Français](../fr/DOCKER.md).*
-
-The image contains everything morfPhoto needs (Qt, the SQLite driver and ExifTool). It runs on `linux/amd64`
+The image contains everything Immage Accelerator needs (Qt, the SQLite driver and ExifTool). It runs on `linux/amd64`
 and `linux/arm64`, including most NAS devices.
 
 ## Requirements
@@ -12,14 +10,23 @@ and `linux/arm64`, including most NAS devices.
 
 ## 1. Get the files
 
-Create a directory for the deployment, then copy [`docker-compose.yml`](../../docker-compose.yml) and
-[`.env.example`](../../.env.example) from this repository into it.
+For a fresh deployment, download the Compose file and environment template from the
+`v0.16.0` source tag. Set the image explicitly in `.env` to pin the deployment to that release.
 
 ```sh
-mkdir morfphoto && cd morfphoto
-# copy docker-compose.yml and .env.example here
+mkdir immage-accelerator && cd immage-accelerator
+curl -fLO https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.0/docker-compose.yml
+curl -fLo .env.example https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.0/.env.example
 cp .env.example .env
+printf '\nMORFPHOTO_IMAGE=ghcr.io/rhettus/immage-accelerator:0.16.0\n' >> .env
 ```
+
+The image is `ghcr.io/rhettus/immage-accelerator:0.16.0`. The Compose default is `latest`; the `.env` assignment above pins it. Keep the published
+port and API key private to your trusted network, or configure the TLS override.
+
+
+If you already have a clone of this repository, copy [`docker-compose.yml`](../../docker-compose.yml) and
+[`.env.example`](../../.env.example) into the deployment directory instead.
 
 ## 2. Configure
 
@@ -34,9 +41,9 @@ Edit `.env`:
 | `MORFPHOTO_EXIF_WORKERS` | No | Number of concurrent ExifTool readers (1–4). Default `2`. |
 | `MORFPHOTO_IMAGE` | No | Image to run, for example to pin a version. |
 
-For an existing deployment, update `docker-compose.yml` with the new
-`MORFPHOTO_EXIF_WORKERS` environment entry before setting it in `.env`. Recreate
-the container after changing the value.
+For older deployments, update `docker-compose.yml` with the `MORFPHOTO_EXIF_WORKERS`
+environment entry before setting it in `.env`. Recreate the container after changing the value.
+The `MORFPHOTO_*` environment names are retained as legacy identifiers for compatibility.
 
 To find the right `PUID` and `PGID`, run `id` as a user who can read the photos:
 
@@ -60,7 +67,7 @@ docker compose pull
 docker compose up -d
 ```
 
-On first start, morfPhoto registers `/photos` and begins indexing. A large library can take a while, because
+On first start, Immage Accelerator registers `/photos` and begins indexing. A large library can take a while, because
 metadata is read from every photo. On later starts, the container serves the saved
 index immediately. Live watching handles changes while it runs. A daily scan
 catches changes made while it was stopped. To catch up sooner, request an
@@ -85,7 +92,7 @@ curl -H "Authorization: Bearer YOUR_KEY" http://127.0.0.1:8793/api/v1/photos/sum
 
 Copy [`docker-compose.tls.yml`](../../docker-compose.tls.yml) into the deployment
 directory. With an image that includes Caddy, this override serves HTTPS on the
-published port (8793 by default) and keeps the morfPhoto backend on container
+published port (8793 by default) and keeps the Immage Accelerator backend on container
 loopback. You can combine it with the thumbnail and CLIP overrides.
 
 Set these values in `.env`:
@@ -149,7 +156,7 @@ the NAS private without forwarding any ports. [Let’s Encrypt DNS-01 documentat
    published port. Enter the same HTTPS URL, without `/healthz`, in Immage
    and keep your existing API key.
 
-Certbot runs outside morfPhoto. To renew a manual certificate, repeat the
+Certbot runs outside Immage Accelerator. To renew a manual certificate, repeat the
 Certbot command and complete the new TXT challenge when prompted. Replace both
 PEM files and recreate the container with the same Compose overrides. For
 unattended renewal, use a Certbot DNS plugin for your provider and a deploy
@@ -165,14 +172,47 @@ Copy `docker-compose.thumbnails.yml` to `docker-compose.override.yml` alongside
 the main Compose file, then recreate the container. The override bind-mounts
 the host directory at `/thumbnail-cache`. The index remains on `/data`.
 
-When the cache is enabled, morfPhoto also warms it in the background from the
+When the cache is enabled, Immage Accelerator also warms it in the background from the
 existing index. Warming starts without a client request, yields to indexing,
 and stops adding previews to a full shard. A preview requested by a client
 may evict an older entry. There are 4,096 shards, each limited to 2 MiB.
-morfPhoto skips writes when the cache filesystem has less than 512 MiB
+Immage Accelerator skips writes when the cache filesystem has less than 512 MiB
 available. Set `MORFPHOTO_THUMBNAIL_WORKERS` in `.env` to choose one through
 four background workers. The default is four. Index status reports the worker
 count and the number of thumbnails checked and written since startup.
+
+## Migrate an existing morfPhoto deployment
+
+The release keeps the existing Compose service name (`morfphoto`), container name,
+named volume (`morfphoto-data`), port, data path, and `MORFPHOTO_*` environment
+variables. These are legacy runtime identifiers and must remain unchanged so the
+existing index and Immage configuration continue to work. Update the Compose file
+from the `v0.16.0` source tag, or change its image setting to:
+
+```yaml
+image: ghcr.io/rhettus/immage-accelerator:0.16.0
+```
+
+Back up the database first (see [Back up the database](#back-up-the-database)),
+then pull and recreate the service using the same Compose files and deployment
+directory as before. This preserves the named volume. Keep any TLS, thumbnail, or
+CLIP overrides in the command.
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+The Immage application can keep using its existing Accelerator URL and bearer key.
+No API path or response field names changed as part of the product rename.
+
+## Roll back
+
+Set the image to the last morfPhoto release tag you used, then pull and recreate
+with the same Compose files. The database volume is retained. Back up the database
+before migration; if the older binary cannot read a database after a schema
+migration, stop the service and restore that backup before starting the old image.
+Do not run both versions against the same database at once.
 
 ## Update
 

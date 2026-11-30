@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -22,7 +22,7 @@ namespace morfphoto {
 
 namespace {
 
-// Extensions RAW connues (regroupées sous le type "raw"). Mapping figé, documenté.
+// Known RAW extensions mapped to the "raw" type.
 const QSet<QString>& rawExtensions() {
     static const QSet<QString> s = {
         ".arw", ".cr2", ".cr3", ".nef", ".nrw", ".raf", ".rw2", ".orf", ".dng",
@@ -32,7 +32,7 @@ const QSet<QString>& rawExtensions() {
     return s;
 }
 
-// Types explicites hors RAW.
+// Explicit non-RAW types.
 QString explicitType(const QString& ext) {
     if (ext == ".jpg" || ext == ".jpeg" || ext == ".jpe") return QStringLiteral("jpeg");
     if (ext == ".tif" || ext == ".tiff") return QStringLiteral("tiff");
@@ -42,7 +42,7 @@ QString explicitType(const QString& ext) {
     return {};
 }
 
-// Périmètre des fichiers pris en compte pendant le parcours.
+// File types included in the scan.
 bool isImageExtension(const QString& ext) {
     return rawExtensions().contains(ext) || !explicitType(ext).isEmpty();
 }
@@ -102,7 +102,7 @@ QString fileTypeFor(const QString& extension) {
         return t;
     if (isVideoExtension(ext))
         return QStringLiteral("video");
-    // Formats lus seulement par la bibliotheque : jamais rencontres sans elle.
+    // Only library scans include these formats.
     static const QSet<QString> extendedRaw = {
         ".ari", ".bay", ".crw", ".dcs", ".fff", ".k25", ".mdc", ".ori", ".sr2", ".srf",
     };
@@ -118,15 +118,13 @@ bool isWithinRoots(const QString& candidate, const QStringList& roots) {
 }
 
 bool probeAccessible(const QString& path, int timeoutMs) {
-    // Le stat vit sur un thread détaché : c'est LUI qui peut rester bloqué le
-    // temps du timeout du montage réseau. La promesse est partagée par shared_ptr
-    // pour survivre au retour de cette fonction : quand l'appel finit enfin par
-    // revenir (déblocage tardif du montage), le thread écrit dans une promesse
-    // encore vivante, sans écrire dans une pile disparue.
+    // The detached worker can block in stat until the network mount times out.
+    // The shared promise outlives this call, so the worker can complete it
+    // after a late response without accessing a destroyed stack frame.
     auto promise = std::make_shared<std::promise<bool>>();
     std::future<bool> fut = promise->get_future();
     std::thread([promise, path]() {
-        // QFileInfo neuf à chaque appel (pas de cache) : force un vrai stat.
+        // A fresh QFileInfo forces a real stat call.
         const QFileInfo fi(path);
         promise->set_value(fi.exists() && fi.isDir());
     }).detach();
@@ -135,15 +133,15 @@ bool probeAccessible(const QString& path, int timeoutMs) {
         return fut.get();
     if (fut.wait_for(std::chrono::milliseconds(timeoutMs)) == std::future_status::ready)
         return fut.get();
-    // Délai dépassé : la source ne répond pas assez vite, on la considère
-    // indisponible plutôt que de rester figé. Le thread détaché se terminera seul.
+    // Treat the source as unavailable at the deadline. The detached worker
+    // can finish independently.
     return false;
 }
 
 ScanResult scanFolder(const QString& folder, bool recursive,
                       const std::function<bool()>& stillAvailable, bool library) {
-    // Intervalle de contrôle : consulter stillAvailable toutes les N entrées suffit
-    // à borner la réactivité sans transformer chaque fichier en sonde réseau.
+    // Check stillAvailable every N entries to detect a lost source without
+    // probing it on every file.
     constexpr int kCheckEvery = 256;
 
     ScanResult res;
@@ -153,9 +151,8 @@ ScanResult scanFolder(const QString& folder, bool recursive,
     QHash<QString, QVector<SidecarRef>> sidecars;
     int since = 0;
     while (it.hasNext()) {
-        // Vérifier AVANT de toucher l'entrée suivante : si la source a disparu, on
-        // sort tout de suite, `completed` reste false, et le verdict de disparition
-        // sera écarté par l'appelant (jamais de markMissing sur un scan partiel).
+        // Check before accessing the next entry. If the source disappears, return
+        // with completed == false so the caller skips marking files missing.
         if (stillAvailable && ++since >= kCheckEvery) {
             since = 0;
             if (!stillAvailable())
@@ -184,7 +181,7 @@ ScanResult scanFolder(const QString& folder, bool recursive,
     }
     if (library)
         assignSidecars(res.files, sidecars);
-    // Arrivé au bout du parcours : le scan est fiable et complet.
+    // Reaching the end means the scan completed.
     res.completed = true;
     return res;
 }

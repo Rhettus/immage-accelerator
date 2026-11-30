@@ -1,4 +1,4 @@
-# morfPhoto : image autonome (ExifTool et pilote SQLite inclus).
+# Immage Accelerator standalone image with ExifTool and the Qt SQLite driver.
 # SPDX-License-Identifier: GPL-3.0-only
 
 FROM debian:trixie-slim AS build
@@ -7,7 +7,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-# Seule la cible du service : le helper setuid (montages SMB) n'a pas sa place ici.
+# Build the service only. Docker deployments mount photo folders on the host.
 RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /build --target morfphoto \
     && strip /build/service/morfphoto
@@ -32,13 +32,13 @@ COPY docker/healthcheck.sh docker/supervise.py /usr/local/lib/morfphoto/
 COPY docker/Caddyfile /etc/morfsystem/morfphoto/Caddyfile
 RUN chmod 0755 /usr/local/bin/morfphoto-entrypoint && mkdir -p /data /photos
 
-# Paths::stateDir lit cette variable : la base vit sur le volume, sans changer le code.
+# Paths::stateDir uses this variable to store the database on the data volume.
 ENV STATE_DIRECTORY=/data
 VOLUME /data
 EXPOSE 8793
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
     CMD ["/bin/sh", "/usr/local/lib/morfphoto/healthcheck.sh"]
 
-# tini en PID 1 : le service ne gere pas SIGTERM, qu'un PID 1 ignorerait sinon.
+# Run tini as PID 1 so that SIGTERM reaches the service.
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/morfphoto-entrypoint"]
 CMD ["/usr/local/bin/morfphoto", "--config", "/etc/morfsystem/morfphoto/morfphoto.json"]

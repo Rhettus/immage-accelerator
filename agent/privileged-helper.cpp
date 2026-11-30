@@ -153,13 +153,13 @@ CmdResult run(const QString& program, const QStringList& arguments, int timeoutM
     process.start(absoluteTool(program), arguments);
     CmdResult out;
     if (!process.waitForStarted(10000)) {
-        out.output = QStringLiteral("impossible de demarrer %1").arg(program);
+        out.output = QStringLiteral("could not start %1").arg(program);
         return out;
     }
     if (!process.waitForFinished(timeoutMs)) {
         process.kill();
         process.waitForFinished(3000);
-        out.output = QStringLiteral("%1 n'a pas repondu dans le delai").arg(program);
+        out.output = QStringLiteral("%1 did not respond before the timeout").arg(program);
         return out;
     }
     out.code   = process.exitCode();
@@ -217,40 +217,40 @@ QString classifyMountError(const QString& output) {
 QString humanFor(const QString& code, const QString& raw) {
     if (code == QLatin1String("auth_failed"))
         return QStringLiteral(
-            "Impossible d'authentifier le compte Windows aupres du partage SMB. "
-            "Verifiez le nom d'utilisateur et le mot de passe utilises pour l'acces reseau. "
-            "L'identifiant est le nom d'utilisateur Windows de la machine (jamais l'e-mail). "
-            "Compte local : mot de passe de session Windows. Compte Microsoft : mot de passe "
-            "du compte Microsoft associe. Jamais le PIN Windows Hello ni une passkey.")
+            "Could not authenticate the account with the SMB share. Check the username and "
+            "password used for network access. Use the Windows account username, not an email "
+            "address. For a local account, use its Windows sign-in password. For a Microsoft "
+            "account, use the associated Microsoft account password. Do not use a Windows Hello "
+            "PIN or passkey.")
             + (raw.isEmpty() ? QString() : QStringLiteral(" [%1]").arg(raw));
     if (code == QLatin1String("account_locked"))
         return QStringLiteral(
-            "Le compte utilise pour acceder au partage SMB est actuellement verrouille "
-            "(STATUS_ACCOUNT_LOCKED_OUT). Deverrouillez le compte Windows avant de reessayer.")
+            "The account used to access the SMB share is locked (STATUS_ACCOUNT_LOCKED_OUT). "
+            "Unlock the Windows account and try again.")
             + (raw.isEmpty() ? QString() : QStringLiteral(" [%1]").arg(raw));
     if (code == QLatin1String("share_not_found"))
         return QStringLiteral(
-            "Le partage SMB est introuvable sur la machine source. "
-            "Verifiez que le partage Windows existe et que le pare-feu autorise SMB.");
+            "The SMB share was not found on the source computer. Check that the Windows share "
+            "exists and that the firewall allows SMB.");
     if (code == QLatin1String("host_unreachable"))
         return QStringLiteral(
-            "La machine source est inaccessible depuis le serveur. "
-            "Verifiez l'adresse, le reseau local et que le poste est allume.");
+            "The source computer cannot be reached from the server. Check the address and local "
+            "network, and make sure the computer is powered on.");
     if (code == QLatin1String("cifs_needs_root"))
         return QStringLiteral(
-            "mount.cifs a refuse le montage faute d'identite root reelle "
-            "(helper setuid : l'UID reel restait celui du service, d'ou l'exigence "
-            "d'une ligne fstab au premier essai). Mettre a jour morfPhoto et reessayer.");
+            "mount.cifs refused the mount because the process does not have real root identity. "
+            "The setuid helper retained the service's real UID, so an fstab entry is required "
+            "for the first attempt. Update morfPhoto and try again.");
     if (code == QLatin1String("permission_denied"))
         return QStringLiteral(
-            "Authentification acceptee mais permissions insuffisantes pour lire le partage.");
+            "Authentication succeeded, but the account does not have permission to read the share.");
     if (code == QLatin1String("cifs_utils_missing"))
         return QStringLiteral(
-            "cifs-utils est absent sur le serveur (mount.cifs introuvable). "
-            "Installer le paquet puis reessayer.");
+            "cifs-utils is missing from the server (mount.cifs was not found). Install the package "
+            "and try again.");
     if (!raw.isEmpty())
         return raw;
-    return QStringLiteral("montage CIFS impossible");
+    return QStringLiteral("CIFS mount failed");
 }
 
 struct MountInfo {
@@ -442,11 +442,11 @@ bool dirIsReadable(const QString& mountpoint) {
 bool addRootToConfig(const QString& mountpoint, bool* changed, QString* error) {
     QFile f(QString::fromLatin1(kConfigJson));
     if (!f.exists()) {
-        *error = QStringLiteral("%1 est introuvable").arg(QLatin1String(kConfigJson));
+        *error = QStringLiteral("%1 was not found").arg(QLatin1String(kConfigJson));
         return false;
     }
     if (!f.open(QIODevice::ReadOnly)) {
-        *error = QStringLiteral("lecture de %1 impossible").arg(QLatin1String(kConfigJson));
+        *error = QStringLiteral("could not read %1").arg(QLatin1String(kConfigJson));
         return false;
     }
     const QByteArray original = f.readAll();
@@ -455,7 +455,7 @@ bool addRootToConfig(const QString& mountpoint, bool* changed, QString* error) {
     QJsonParseError pe{};
     const QJsonDocument doc = QJsonDocument::fromJson(original, &pe);
     if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
-        *error = QStringLiteral("JSON invalide avant modification : %1").arg(pe.errorString());
+        *error = QStringLiteral("invalid JSON before modification: %1").arg(pe.errorString());
         return false;
     }
 
@@ -482,7 +482,7 @@ bool addRootToConfig(const QString& mountpoint, bool* changed, QString* error) {
         newModules.append(mod);
     }
     if (!foundRoots) {
-        *error = QStringLiteral("aucune section roots dans morfphoto.json");
+        *error = QStringLiteral("no roots section in morfphoto.json");
         return false;
     }
     if (changed)
@@ -498,7 +498,7 @@ bool addRootToConfig(const QString& mountpoint, bool* changed, QString* error) {
     QJsonParseError pe2{};
     if (QJsonDocument::fromJson(next, &pe2).isNull()
         || pe2.error != QJsonParseError::NoError) {
-        *error = QStringLiteral("JSON genere invalide : %1").arg(pe2.errorString());
+        *error = QStringLiteral("generated invalid JSON: %1").arg(pe2.errorString());
         return false;
     }
 
@@ -513,7 +513,7 @@ bool addRootToConfig(const QString& mountpoint, bool* changed, QString* error) {
     gid_t gid = 0;
     existingOwnerAndMode(QString::fromLatin1(kConfigJson), &ignoredMode, &uid, &gid);
     if (!writeFileAtomic(QString::fromLatin1(kConfigJson), next, 0644, uid, gid)) {
-        *error = QStringLiteral("remplacement de morfphoto.json impossible ; original conserve");
+        *error = QStringLiteral("could not replace morfphoto.json; original preserved");
         return false;
     }
     return true;
@@ -532,15 +532,15 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
     const QString user     = in.readLine();
     const QString password = in.readLine();
     if (user.isEmpty()) {
-        addStep(r, QStringLiteral("smb_auth"), false, QStringLiteral("username manquant"));
+        addStep(r, QStringLiteral("smb_auth"), false, QStringLiteral("missing username"));
         return fail(r, QStringLiteral("auth_failed"),
-                    QStringLiteral("username manquant sur stdin"));
+                    QStringLiteral("missing username on stdin"));
     }
 
     if (!QFile::exists(QStringLiteral("/sbin/mount.cifs"))
         && !QFile::exists(QStringLiteral("/usr/sbin/mount.cifs"))) {
         addStep(r, QStringLiteral("cifs_mounted"), false,
-                QStringLiteral("mount.cifs introuvable"));
+                QStringLiteral("mount.cifs not found"));
         return fail(r, QStringLiteral("cifs_utils_missing"),
                     humanFor(QStringLiteral("cifs_utils_missing"), {}));
     }
@@ -548,7 +548,7 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
     if (!QDir().mkpath(r.mountpoint) || !QDir(r.mountpoint).exists()) {
         addStep(r, QStringLiteral("mountpoint_created"), false, r.mountpoint);
         return fail(r, QStringLiteral("mountpoint_create_failed"),
-                    QStringLiteral("impossible de creer le point de montage %1")
+                    QStringLiteral("could not create mount point %1")
                         .arg(r.mountpoint));
     }
     addStep(r, QStringLiteral("mountpoint_created"), true, r.mountpoint);
@@ -558,7 +558,7 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
     if (!writeCredentials(r.credentials, wanted)) {
         addStep(r, QStringLiteral("credentials_written"), false, r.credentials);
         return fail(r, QStringLiteral("credentials_failed"),
-                    QStringLiteral("ecriture du fichier d'identifiants %1 impossible")
+                    QStringLiteral("could not write credentials file %1")
                         .arg(r.credentials));
     }
     addStep(r, QStringLiteral("credentials_written"), true, r.credentials);
@@ -584,7 +584,7 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
             if (!um.ok && readMount(r.mountpoint).present) {
                 addStep(r, QStringLiteral("cifs_unmounted"), false, um.output);
                 return fail(r, QStringLiteral("umount_failed"),
-                            QStringLiteral("demontage de %1 impossible avant remontage : %2")
+                            QStringLiteral("could not unmount %1 before remounting: %2")
                                 .arg(r.mountpoint, um.output));
             }
         }
@@ -632,9 +632,9 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
     const MountInfo after = readMount(r.mountpoint);
     if (!after.present || after.fstype != QLatin1String("cifs")) {
         addStep(r, QStringLiteral("cifs_mounted"), false,
-                QStringLiteral("le point de montage existe mais aucun filesystem CIFS n'y est monte"));
+                QStringLiteral("mount point exists but no CIFS filesystem is mounted there"));
         return fail(r, QStringLiteral("cifs_mount_failed"),
-                    QStringLiteral("Le point de montage existe mais aucun filesystem CIFS n'y est monte."));
+                    QStringLiteral("Mount point exists but no CIFS filesystem is mounted there."));
     }
     addStep(r, QStringLiteral("cifs_mounted"), true, after.source);
 
@@ -643,7 +643,7 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
         if (remounted)
             run(QStringLiteral("umount"), {r.mountpoint}, 15000);
         return fail(r, QStringLiteral("share_unreadable"),
-                    QStringLiteral("le partage est monte mais illisible (%1)").arg(r.mountpoint));
+                    QStringLiteral("share is mounted but unreadable (%1)").arg(r.mountpoint));
     }
     addStep(r, QStringLiteral("share_readable"), true);
 
@@ -679,7 +679,7 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
         addStep(r, QStringLiteral("fstab_configured"), false,
                 QString::fromLatin1(kFstab));
         return fail(r, QStringLiteral("fstab_failed"),
-                    QStringLiteral("modification de /etc/fstab impossible (cette source uniquement)"));
+                    QStringLiteral("could not update /etc/fstab (this source only)"));
     }
     if (fstabChanged)
         run(QStringLiteral("systemctl"), {QStringLiteral("daemon-reload")}, 20000);
@@ -704,8 +704,8 @@ int doMount(const QString& host, const QString& share, const QString& slug, bool
     r.code = r.alreadyConfigured ? QStringLiteral("already_configured")
                                  : QStringLiteral("ok");
     r.message = r.alreadyConfigured
-        ? QStringLiteral("configuration deja operationnelle")
-        : QStringLiteral("source montee et racine declaree");
+        ? QStringLiteral("configuration is already working")
+        : QStringLiteral("share mounted and root registered");
     return emitReport(r, 0);
 }
 
@@ -718,7 +718,7 @@ int doUnmount(const QString& mountpoint) {
     if (!um.ok && readMount(mountpoint).present) {
         addStep(r, QStringLiteral("cifs_unmounted"), false, um.output);
         return fail(r, QStringLiteral("umount_failed"),
-                    QStringLiteral("demontage de %1 impossible : %2").arg(mountpoint, um.output));
+                    QStringLiteral("could not unmount %1: %2").arg(mountpoint, um.output));
     }
     addStep(r, QStringLiteral("cifs_unmounted"), true);
 
@@ -726,7 +726,7 @@ int doUnmount(const QString& mountpoint) {
     if (!f.open(QIODevice::ReadOnly)) {
         addStep(r, QStringLiteral("fstab_configured"), false, QString::fromLatin1(kFstab));
         return fail(r, QStringLiteral("fstab_failed"),
-                    QStringLiteral("lecture de /etc/fstab impossible"));
+                    QStringLiteral("could not read /etc/fstab"));
     }
     QList<QByteArray> lines = f.readAll().split('\n');
     f.close();
@@ -747,7 +747,7 @@ int doUnmount(const QString& mountpoint) {
     if (!writeFileAtomic(QString::fromLatin1(kFstab), kept, mode, uid, gid)) {
         addStep(r, QStringLiteral("fstab_configured"), false, QString::fromLatin1(kFstab));
         return fail(r, QStringLiteral("fstab_failed"),
-                    QStringLiteral("modification de /etc/fstab impossible"));
+                    QStringLiteral("could not update /etc/fstab"));
     }
     r.ok = true;
     r.code = QStringLiteral("ok");
@@ -762,7 +762,7 @@ int doRestart() {
     if (!restarted.ok) {
         addStep(r, QStringLiteral("service_restarted"), false, restarted.output);
         return fail(r, QStringLiteral("restart_failed"),
-                    QStringLiteral("redemarrage de morfPhoto impossible : %1")
+                    QStringLiteral("could not restart morfphoto: %1")
                         .arg(restarted.output));
     }
     const CmdResult active = run(QStringLiteral("systemctl"),
@@ -773,7 +773,7 @@ int doRestart() {
         addStep(r, QStringLiteral("service_restarted"), true);
         addStep(r, QStringLiteral("service_active"), false, state);
         return fail(r, QStringLiteral("restart_failed"),
-                    QStringLiteral("morfPhoto a redemarre mais n'est pas actif (%1)").arg(state));
+                    QStringLiteral("morfphoto restarted but is not active (%1)").arg(state));
     }
     addStep(r, QStringLiteral("service_restarted"), true);
     addStep(r, QStringLiteral("service_active"), true, state);
@@ -794,10 +794,10 @@ int main(int argc, char** argv) {
     QCoreApplication::setSetuidAllowed(true);
     QCoreApplication app(argc, argv);
 #ifndef Q_OS_UNIX
-    return refuse(QStringLiteral("le helper privilegie ne sert que sous Linux"));
+    return refuse(QStringLiteral("the privileged helper is available only on Linux"));
 #else
     if (geteuid() != 0)
-        return refuse(QStringLiteral("execution root requise"));
+        return refuse(QStringLiteral("root privileges required"));
     // mount.cifs teste getuid() (UID reel), pas geteuid(). Un binaire setuid
     // a euid=0 mais uid=compte du service : sans setuid(0), le premier montage
     // echoue ("no match ... /etc/fstab") alors que l'auth SMB a deja reussi.
@@ -816,11 +816,11 @@ int main(int argc, char** argv) {
         const QString share = args.at(3);
         const QString slug  = args.at(4);
         if (!kHost.match(host).hasMatch())
-            return refuse(QStringLiteral("hote invalide"));
+            return refuse(QStringLiteral("invalid host"));
         if (!kShare.match(share).hasMatch())
-            return refuse(QStringLiteral("partage invalide"));
+            return refuse(QStringLiteral("invalid share"));
         if (!morfphoto::isValidSourceSlug(slug))
-            return refuse(QStringLiteral("identifiant de machine invalide"));
+            return refuse(QStringLiteral("invalid machine identifier"));
         // 6e argument optionnel : mode "rw" (source qualifiable) ou "ro" (defaut,
         // retro-compatible avec un module plus ancien qui n'envoie que 5 arguments).
         bool writable = false;
@@ -831,7 +831,7 @@ int main(int argc, char** argv) {
             else if (mode == QLatin1String("ro"))
                 writable = false;
             else
-                return refuse(QStringLiteral("mode de montage invalide (rw|ro)"));
+                return refuse(QStringLiteral("invalid mount mode (rw|ro)"));
         }
         return doMount(host, share, slug, writable);
     }
@@ -839,7 +839,7 @@ int main(int argc, char** argv) {
     if (args.size() == 3 && args.at(1) == QStringLiteral("unmount")) {
         const QString mountpoint = args.at(2);
         if (!morfphoto::isManagedMountpoint(mountpoint))
-            return refuse(QStringLiteral("point de montage hors /mnt/photos_*"));
+            return refuse(QStringLiteral("mount point must be under /mnt/photos_*"));
         return doUnmount(mountpoint);
     }
 
@@ -847,7 +847,7 @@ int main(int argc, char** argv) {
         Report r;
         r.ok = true;
         r.code = QStringLiteral("probe_ok");
-        r.message = QStringLiteral("helper privilegie demarrable");
+        r.message = QStringLiteral("privileged helper can start");
         addStep(r, QStringLiteral("helper_startable"), true);
         addStep(r, QStringLiteral("real_root"), true);
         return emitReport(r, 0);

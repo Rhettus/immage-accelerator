@@ -18,7 +18,7 @@ def main():
     signal.signal(signal.SIGINT, stop)
     children = {}
     try:
-        children["morfPhoto"] = subprocess.Popen(sys.argv[1:])
+        children["Immage Accelerator"] = subprocess.Popen(sys.argv[1:])
         children["Caddy"] = subprocess.Popen([
             "caddy", "run", "--config", "/etc/morfsystem/morfphoto/Caddyfile",
             "--adapter", "caddyfile",
@@ -30,7 +30,7 @@ def main():
                 if status is not None:
                     if stopping:
                         return 0
-                    print(f"morfphoto-entrypoint: {name} exited ({status})", file=sys.stderr)
+                    print(f"Immage Accelerator: {name} exited ({status})", file=sys.stderr)
                     return status if status > 0 else 1
             time.sleep(0.1)
         return 0

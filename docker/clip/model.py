@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""CPU inference for morfPhoto's pinned CLIP package."""
+"""CPU inference for Immage Accelerator's pinned CLIP package."""
 
 import hashlib
 import os

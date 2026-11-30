@@ -23,14 +23,14 @@ class QSocketNotifier;
 class QTimer;
 
 // -----------------------------------------------------------------------------
-// FolderWatcher : signale, via inotify, les selections dont le contenu a change.
+// FolderWatcher: uses inotify to report selections whose contents have changed.
 //
-// Il ne touche ni a la base ni a l'indexation : il dit seulement QUELLES selections
-// meritent une passe, et PhotoModule declenche la passe incrementale habituelle.
+// It does not touch the database or perform indexing. It only reports WHICH
+// selections need a pass; PhotoModule starts the usual incremental pass.
 //
-// Prevu pour vivre sur son propre QThread : poser les watches sur une grande
-// arborescence prend du temps et ne doit pas figer le thread HTTP.
-// Linux uniquement ; ailleurs, l'objet reste inerte (etat "unsupported").
+// Intended to run on its own QThread: adding watches over a large tree takes time
+// and must not block the HTTP thread. Linux only; elsewhere the object is inactive
+// (state "unsupported").
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
@@ -46,16 +46,16 @@ public:
     FolderWatcher(int debounceMs, int probeTimeoutMs, QObject* parent = nullptr);
     ~FolderWatcher() override;
 
-    // Remplace les selections surveillees. A appeler dans le thread du watcher.
+    // Replace the watched selections. Call from the watcher thread.
     void setTargets(const QVector<WatchTarget>& targets);
 
-    // Repertoires ignores (caches `.` ou metadonnees NAS/OS).
+    // Ignored directories (hidden `.` entries or NAS/OS metadata).
     static bool isIgnoredDirectoryName(const QString& name);
 
-    // Interrompt un parcours en cours. Appelable depuis n'importe quel thread.
+    // Interrupt an active traversal. Can be called from any thread.
     void requestStop() { m_stop = true; }
 
-    // { state, watches, detail }. Appelable depuis n'importe quel thread.
+    // { state, watches, detail }. Can be called from any thread.
     QJsonObject statusJson() const;
 
 signals:
@@ -86,8 +86,8 @@ private:
     QVector<WatchTarget>  m_targets;
     QHash<int, QString>   m_wdToPath;
     QHash<QString, int>   m_pathToWd;
-    QHash<QString, QPair<quint64, quint64>> m_rootIds;   // (device, inode) de chaque racine armee
-    QSet<QString>         m_skipped;                     // montages reseau : inotify n'y voit rien
+    QHash<QString, QPair<quint64, quint64>> m_rootIds;   // (device, inode) for each watched root
+    QSet<QString>         m_skipped;                     // network mounts: inotify cannot see changes there
     bool                  m_limitReached = false;
 
     QVector<IndexScope> m_dirty;

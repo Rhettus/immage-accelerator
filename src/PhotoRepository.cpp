@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -30,26 +30,24 @@ namespace morfphoto {
 
 namespace {
 
-// Exécute une requête préparée avec ses valeurs liées positionnelles. Journalise
-// et renvoie false en cas d'échec : une erreur SQL ne s'avale jamais en silence.
+// Execute a prepared query with positional bindings. Log failures and return false.
 bool run(QSqlQuery& q, const QString& sql, const QVariantList& binds = {}) {
     if (!q.prepare(sql)) {
         const auto error = q.lastError();
-        qWarning() << "morfPhoto SQL prepare:" << error.nativeErrorCode() << error.text() << sql;
+        qWarning() << "Immage Accelerator SQL prepare:" << error.nativeErrorCode() << error.text() << sql;
         return false;
     }
     for (const QVariant& b : binds)
         q.addBindValue(b);
     if (!q.exec()) {
         const auto error = q.lastError();
-        qWarning() << "morfPhoto SQL exec:" << error.nativeErrorCode() << error.text() << sql;
+        qWarning() << "Immage Accelerator SQL exec:" << error.nativeErrorCode() << error.text() << sql;
         return false;
     }
     return true;
 }
 
-// Extrait une fois les noms de colonnes d'une requête active pour éviter
-// de reconstruire QSqlRecord à chaque ligne dans les boucles chaudes.
+// Read column names once per query to avoid building a QSqlRecord for each row.
 QStringList queryFieldNames(const QSqlQuery& q) {
     const QSqlRecord rec = q.record();
     QStringList names;
@@ -59,15 +57,15 @@ QStringList queryFieldNames(const QSqlQuery& q) {
     return names;
 }
 
-// Convertit la ligne courante d'une requête en objet JSON. Les NULL deviennent
-// des null JSON ; raw_exif (stocké en texte JSON) est rendu comme objet.
+// Convert the current row to JSON. SQL NULL becomes JSON null, and
+// raw_exif is parsed from JSON text into an object.
 QJsonObject rowToJson(const QSqlQuery& q, const QStringList& fieldNames) {
     QJsonObject o;
     for (int i = 0; i < fieldNames.size(); ++i) {
         const QString& name = fieldNames.at(i);
         const QVariant v = q.value(i);
         if (v.isNull()) {
-            // Une colonne NULL doit ressortir en null JSON, pas en "" ni 0.
+            // Preserve SQL NULL as JSON null.
             o.insert(name, QJsonValue::Null);
             continue;
         }
@@ -85,44 +83,38 @@ QJsonObject rowToJson(const QSqlQuery& q) {
     return rowToJson(q, queryFieldNames(q));
 }
 
-// Sérialise les tags bruts pour la colonne raw_exif (NULL si vide).
+// Serialize raw tags for raw_exif, using NULL for an empty result.
 QVariant rawExifVariant(const ExifData& exif) {
     if (exif.raw.isEmpty())
         return {};
     return QString::fromUtf8(QJsonDocument(exif.raw).toJson(QJsonDocument::Compact));
 }
 
-// Fragment SQL : photos ÉLIGIBLES AUX ANALYSES = présentes ET hors d'un dossier
-// sorti des analyses (analytics_excluded). Une archive amovible reste « présente »
-// support éjecté (jamais marquée disparue), donc analysée par défaut ; l'utilisateur
-// peut la sortir explicitement des analyses sans effacer ses données. Chaîne fixe
-// interne, jamais construite depuis une entrée client : aucune injection possible.
+// Analytics includes present photos outside analytics_excluded folders.
+// Removable archives remain present after ejection and can be excluded
+// without losing data. This fixed SQL fragment accepts no client input.
 QString analyzablePredicate() {
     return QStringLiteral(
         "state = 'present' AND folder_id NOT IN "
         "(SELECT id FROM folders WHERE analytics_excluded = 1)");
 }
 
-// Empreinte STABLE inter-machines d'une photo, pour le dédoublonnage de la couche
-// d'analyse quand plusieurs postes indexent le MÊME fichier (un CD gravé indexé sur
-// deux machines, un dossier partagé). Deux copies partagent nom+taille+date de prise,
-// donc la même empreinte -- le CHEMIN est exclu à dessein (il varie d'un poste à
-// l'autre, montage ou lettre de lecteur différents). FNV-1a 64 bits, rendu en hexa :
-// opaque (l'anonymat du dataset est préservé, aucun nom de fichier n'est exposé),
-// compact, déterministe (aucune graine aléatoire, contrairement à qHash).
+// Stable cross-machine fingerprint for deduplicating the same photo.
+// Filename, size, and capture date identify copies independently of their
+// mount path or drive letter. The hex FNV-1a value is compact, deterministic,
+// and keeps the filename out of the dataset.
 QString fingerprintOf(const QString& filename, qint64 size, const QString& takenAt) {
     const QByteArray key = (filename.toLower() + QLatin1Char('\x1f')
                             + QString::number(size) + QLatin1Char('\x1f') + takenAt).toUtf8();
-    quint64 h = 1469598103934665603ULL;               // offset de base FNV-1a 64 bits
+    quint64 h = 1469598103934665603ULL;               // FNV-1a 64-bit offset basis
     for (const char c : key) {
         h ^= static_cast<unsigned char>(c);
-        h *= 1099511628211ULL;                         // nombre premier FNV 64 bits
+        h *= 1099511628211ULL;                         // FNV 64-bit prime
     }
     return QString::number(h, 16);
 }
 
-// Traduction filtre public -> colonne SQL. Liste blanche : aucune autre clé
-// n'atteint le SQL, pas d'injection possible par un nom de champ.
+// Only allow mapped public filter keys as SQL column names.
 QString filterColumn(const QString& key) {
     if (key == QLatin1String("year"))   return QStringLiteral("taken_year");
     if (key == QLatin1String("camera")) return QStringLiteral("camera_model");
@@ -134,8 +126,8 @@ QString filterColumn(const QString& key) {
     return {};
 }
 
-// Construit le prédicat WHERE d'une portée sur `files` (avec préfixe de table
-// optionnel, ex. "f.") et remplit `binds`.
+// Build the scope predicate on files with an optional table prefix such
+// as "f." and append bound values.
 QString scopePredicate(int folderId, const QString& path, bool recursive,
                        const QString& prefix, QVariantList& binds) {
     const QString clean = QDir::cleanPath(path);
@@ -152,40 +144,37 @@ QString scopePredicate(int folderId, const QString& path, bool recursive,
         .arg(prefix);
 }
 
-// Expression SQL : le dernier numero de changement attribue (compteur persistant).
+// SQL expression for the persistent high-water mark.
 const char* const kSeqNow = "(SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'change_seq')";
 
 const char* const kBumpSeq =
     "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'change_seq'";
 
-// Prend le numero suivant du compteur persistant. Le numero vaut ce que la
-// transaction ECRIVANT la ligne l'a pris : l'appelant est donc dans cette transaction
-// (voir PhotoRepository::beginOwn), sinon l'ordre des numeros ne suivrait plus celui
-// des commits et un lecteur du flux pourrait sauter un changement.
+// Allocate the next persistent sequence within the same write transaction
+// as the change (see beginOwn). This keeps sequence and commit order aligned
+// so feed consumers see every change.
 bool bumpChangeSeq(QSqlDatabase database) {
     QSqlQuery q(database);
     return run(q, QString::fromLatin1(kBumpSeq));
 }
 
-// Numerote les lignes de `files` qui satisfont `where`, et seulement elles : un
-// parcours inchange ne doit rien numeroter (sinon le miroir se retelechargerait a
-// chaque passe). A appeler AVANT l'ecriture qui change l'etat dont `where` depend.
+// Stamp matching files before the update changes the state in the predicate.
+// An unchanged pass assigns no sequences, so mirrors skip unchanged rows.
 bool stampFilesWhere(QSqlDatabase database, const QString& where, const QVariantList& binds) {
     QSqlQuery bump(database);
     if (!run(bump, QString::fromLatin1(kBumpSeq)
                        + QStringLiteral(" AND EXISTS (SELECT 1 FROM files WHERE %1)").arg(where), binds))
         return false;
     if (bump.numRowsAffected() < 1)
-        return true;   // aucune ligne ne change : aucun numero consomme
+        return true;   // No changed rows consume a sequence.
     QSqlQuery stamp(database);
     return run(stamp, QStringLiteral("UPDATE files SET change_seq = %1 WHERE %2")
                           .arg(QString::fromLatin1(kSeqNow), where), binds);
 }
 
-// Exécute une mise à jour par lots de 500 identifiants pour rester sous
-// SQLITE_MAX_VARIABLE_NUMBER. `stampWhere` (avec %1 pour la liste d'identifiants) numerote
-// avant la mise a jour les lignes dont l'etat va reellement changer. L'appelant fournit la
-// transaction.
+// Update 500 IDs at a time to stay under SQLITE_MAX_VARIABLE_NUMBER.
+// Substitute the ID list into stampWhere and stamp only rows whose state
+// will change. The caller owns the transaction.
 bool runBatchedFileUpdate(QSqlDatabase database, const QString& sqlTemplate,
                           const QString& stampWhere, const QVector<int>& fileIds,
                           const QString& now) {
@@ -231,14 +220,14 @@ QSqlDatabase PhotoRepository::db() const {
 bool PhotoRepository::open(const QString& dbPath, bool readOnly) {
     m_hasFilesFts = false;
     if (!readOnly) {
-        // Créer le dossier de la base au besoin (première installation).
+        // Create the database directory on first use.
         const QFileInfo fi(dbPath);
         QDir().mkpath(fi.absolutePath());
     }
 
     if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QSQLITE"))) {
-        m_openError = QStringLiteral("driver QSQLITE indisponible");
-        qWarning() << "morfPhoto:" << m_openError;
+        m_openError = QStringLiteral("QSQLITE driver unavailable");
+        qWarning() << "Immage Accelerator:" << m_openError;
         return false;
     }
     QSqlDatabase database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
@@ -247,7 +236,7 @@ bool PhotoRepository::open(const QString& dbPath, bool readOnly) {
         database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
     if (!database.open()) {
         m_openError = database.lastError().text();
-        qWarning() << "morfPhoto: ouverture base impossible" << dbPath << m_openError;
+        qWarning() << "Immage Accelerator: could not open database" << dbPath << m_openError;
         return false;
     }
     if (readOnly) {
@@ -264,15 +253,14 @@ bool PhotoRepository::open(const QString& dbPath, bool readOnly) {
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files_fts'")) && fq.next();
         return true;
     }
-    // Scoper les PRAGMA : une requête encore active bloquerait le commit des
-    // migrations (« SQL statements in progress »). La détruire la finalise.
+    // Scope the PRAGMA queries so they finish before migrations commit.
     {
         QSqlQuery q(database);
         q.exec(QStringLiteral("PRAGMA foreign_keys = ON"));
-        // WAL : lectures concurrentes (API) pendant l'écriture (indexation).
+        // WAL allows API reads during indexing writes.
         q.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
-        // Attendre plutôt qu'échouer si une autre connexion écrit au même moment
-        // (l'API et une passe d'indexation ont chacune leur connexion).
+        // Wait for concurrent writes from another connection. The API and the
+        // indexing pass each use a separate connection.
         q.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
         q.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
         q.exec(QStringLiteral("PRAGMA cache_size = -65536"));
@@ -342,9 +330,9 @@ QString PhotoRepository::catalogRevision() {
 }
 
 bool PhotoRepository::beginImmediate() {
-    // BEGIN IMMEDIATE : le verrou d'ecriture est pris d'emblee, donc le premier numero de
-    // changement vient d'une transaction qui ecrit vraiment (pas d'echec « snapshot » apres
-    // une lecture). COMMIT/ROLLBACK de Qt restent valables.
+    // BEGIN IMMEDIATE takes the write lock before sequence allocation and
+    // avoids a failed snapshot upgrade after reading. Use Qt's regular
+    // commit and rollback methods.
     QSqlQuery q(db());
     return q.exec(QStringLiteral("BEGIN IMMEDIATE"));
 }
@@ -389,12 +377,12 @@ bool PhotoRepository::applyMigrations() {
     QSqlDatabase database = db();
     int current = 0;
     {
-        // Scoper la lecture : la requête doit être finalisée avant d'ouvrir la
-        // transaction, sinon le commit échoue (« SQL statements in progress »).
+        // Finalize the read before starting the migration transaction so commit
+        // cannot fail with "SQL statements in progress".
         QSqlQuery q(database);
         if (!q.exec(QStringLiteral("PRAGMA user_version")) || !q.next()) {
             m_openError = QStringLiteral("user_version: ") + q.lastError().text();
-            qWarning() << "morfPhoto: lecture user_version impossible" << q.lastError().text();
+            qWarning() << "Immage Accelerator: could not read user_version" << q.lastError().text();
             return false;
         }
         current = q.value(0).toInt();
@@ -402,32 +390,31 @@ bool PhotoRepository::applyMigrations() {
     if (current >= kSchemaVersion)
         return true;
 
-    // Appliquer, dans l'ordre, chaque version de schéma manquante. Chaque version
-    // est sa propre transaction scellée par `PRAGMA user_version` : une base en v1
-    // reçoit uniquement la v2, sans rejouer la création initiale.
+    // Apply each missing migration in order in its own transaction and set
+    // PRAGMA user_version before committing.
     for (int version = current + 1; version <= kSchemaVersion; ++version) {
         const bool inTx = database.transaction();
         for (const QString& stmt : migrationStatements(version)) {
             QSqlQuery m(database);
             if (!m.exec(stmt)) {
                 m_openError = QStringLiteral("migration v%1: %2").arg(version).arg(m.lastError().text());
-                qWarning() << "morfPhoto: migration echouee" << version << m.lastError().text() << stmt;
+                qWarning() << "Immage Accelerator: migration failed" << version << m.lastError().text() << stmt;
                 if (inTx) database.rollback();
                 return false;
             }
         }
-        // user_version est un entier de PRAGMA (pas de valeur externe) : interpolation sûre.
+        // user_version is an integer from PRAGMA, safe to interpolate.
         { QSqlQuery v(database); v.exec(QStringLiteral("PRAGMA user_version = %1").arg(version)); }
         if (inTx && !database.commit()) {
             m_openError = QStringLiteral("commit v%1: %2").arg(version).arg(database.lastError().text());
-            qWarning() << "morfPhoto: commit migration echoue" << version << database.lastError().text();
+            qWarning() << "Immage Accelerator: could not commit migration" << version << database.lastError().text();
             return false;
         }
     }
     return true;
 }
 
-// --- Dossiers ---------------------------------------------------------------
+// --- Folders -----------------------------------------------------------------
 
 int PhotoRepository::addFolder(const QString& path, const QString& rootPath,
                                const QVariant& label, bool recursive, bool removable,
@@ -463,8 +450,8 @@ QVector<FolderRow> PhotoRepository::allFolders() {
 }
 
 void PhotoRepository::setFolderAutoDisabled(int folderId, bool autoDisabled) {
-    // Couper (ou rétablir) la surveillance sans jamais toucher aux données
-    // historiques. enabled suit auto_disabled pour arrêter les passes.
+    // Toggle monitoring while preserving history. Update enabled with
+    // auto_disabled so indexing skips the folder when disabled.
     QSqlQuery q(db());
     run(q, QStringLiteral("UPDATE folders SET auto_disabled = ?, enabled = ? WHERE id = ?"),
         {autoDisabled ? 1 : 0, autoDisabled ? 0 : 1, folderId});
@@ -504,37 +491,36 @@ QJsonArray PhotoRepository::listFoldersDetail() {
 }
 
 void PhotoRepository::setFolderEnabled(int folderId, bool enabled) {
-    // Action volontaire de l'utilisateur : elle lève le drapeau auto_disabled.
+    // A deliberate user change clears auto_disabled.
     QSqlQuery q(db());
     run(q, QStringLiteral("UPDATE folders SET enabled = ?, auto_disabled = 0 WHERE id = ?"),
         {enabled ? 1 : 0, folderId});
 }
 
 void PhotoRepository::setFolderMedia(int folderId, bool removable, const QVariant& volumeLabel) {
-    // Régler le caractère amovible et le libellé de volume. Ne touche jamais aux
-    // fichiers : c'est une propriété de la sélection, appliquée dès la prochaine passe.
+    // Removability and volume label are selection settings, applied on the
+    // next pass without modifying any files.
     QSqlQuery q(db());
     run(q, QStringLiteral("UPDATE folders SET removable = ?, volume_label = ? WHERE id = ?"),
         {removable ? 1 : 0, volumeLabel, folderId});
 }
 
 void PhotoRepository::setFolderAnalyticsExcluded(int folderId, bool excluded) {
-    // Bascule NON destructive : les données restent, seules les analyses les ignorent.
+    // Preserve the indexed data and change only whether analytics includes it.
     QSqlQuery q(db());
     run(q, QStringLiteral("UPDATE folders SET analytics_excluded = ? WHERE id = ?"),
         {excluded ? 1 : 0, folderId});
 }
 
 void PhotoRepository::softDeleteFolder(int folderId, const QString& now) {
-    // Retrait DOUX : les fichiers passent 'deleted' (conservés), la sélection est
-    // désactivée et horodatée. La donnée n'est jamais supprimée physiquement ;
-    // `deleted_at` la classe comme retirée (fenêtre séparée dans PhotoHub).
+    // Soft deletion preserves rows while setting their state to 'deleted'.
+    // It disables and timestamps the selection so PhotoHub can list it separately.
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, softDeleteFolder abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for softDeleteFolder";
         return;
     }
-    // Numeroter les fichiers dont l'etat change (le flux les donne « missing »).
+    // Stamp changed files, which the feed reports as missing.
     bool ok = stampFilesWhere(db(), QStringLiteral("folder_id = ? AND state != 'deleted'"), {folderId});
     QSqlQuery q1(db());
     ok = run(q1, QStringLiteral("UPDATE files SET state = 'deleted', disappeared_at = ? "
@@ -546,10 +532,9 @@ void PhotoRepository::softDeleteFolder(int folderId, const QString& now) {
 }
 
 void PhotoRepository::restoreFolder(int folderId) {
-    // Annule un retrait doux : la sélection redevient surveillée et active. Les
-    // fichiers restent 'deleted' jusqu'à la prochaine passe, qui les ravive
-    // (touchSeen/updateFile repassent 'present'). auto_disabled est remis à plat :
-    // c'est un choix volontaire de l'utilisateur, comme setFolderEnabled.
+    // Restore a soft-deleted selection and clear auto_disabled, as with
+    // setFolderEnabled. The next pass restores files from deleted to present
+    // via touchSeen or updateFile.
     QSqlQuery q(db());
     run(q, QStringLiteral("UPDATE folders SET enabled = 1, auto_disabled = 0, "
                           "deleted_at = NULL WHERE id = ?"), {folderId});
@@ -565,7 +550,7 @@ int PhotoRepository::folderIdByPath(const QString& path, bool* deleted) {
     return q.value(0).toInt();
 }
 
-// --- Fichiers ---------------------------------------------------------------
+// --- Files -------------------------------------------------------------------
 
 KnownFiles PhotoRepository::existingFilesInFolder(int folderId) {
     KnownFiles map;
@@ -596,7 +581,7 @@ int PhotoRepository::insertFile(int folderId, const FileInfo& info, const ExifDa
                                 bool exifOk, const QString& now) {
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, insertFile abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for insertFile";
         return -1;
     }
     const bool bumped = bumpChangeSeq(db());
@@ -622,9 +607,8 @@ int PhotoRepository::insertFile(int folderId, const FileInfo& info, const ExifDa
 
 void PhotoRepository::updateFile(int fileId, const FileInfo& info, const ExifData& exif,
                                  bool exifOk, const QString& now) {
-    // Ravive un fichier qui était 'missing'. Si l'extraction a échoué, mettre à
-    // jour size/mtime mais NE PAS toucher aux colonnes EXIF : préférer garder
-    // l'ancienne valeur plutôt que de l'effacer sur une erreur transitoire.
+    // Restore a missing file. If extraction failed, update size and mtime
+    // and preserve existing EXIF in case the failure was transient.
     QString sql = QStringLiteral(
         "UPDATE files SET directory = ?, filename = ?, extension = ?, file_type = ?, "
         "size = ?, mtime = ?, exif_ok = ?, last_seen_at = ?, last_indexed_at = ?, "
@@ -652,7 +636,7 @@ void PhotoRepository::updateFile(int fileId, const FileInfo& info, const ExifDat
     binds += fileId;
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, updateFile abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for updateFile";
         return;
     }
     bool ok = bumpChangeSeq(db());
@@ -666,12 +650,11 @@ void PhotoRepository::touchSeen(int fileId, const QString& now) {
 }
 
 void PhotoRepository::touchSeen(const QVector<int>& fileIds, const QString& now) {
-    // Fichier inchangé : noter qu'il est toujours là. Ravive un 'missing' réapparu ;
-    // seul ce changement d'etat est numerote dans le flux (un fichier deja present ne
-    // produit aucun changement).
+    // Record that the file is present. Only a change from missing to present
+    // needs a change-feed sequence.
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, touchSeen abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for touchSeen";
         return;
     }
     const bool ok = runBatchedFileUpdate(
@@ -686,7 +669,7 @@ void PhotoRepository::touchSeen(const QVector<int>& fileIds, const QString& now)
 void PhotoRepository::markMissing(const QVector<int>& fileIds, const QString& now) {
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, markMissing abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for markMissing";
         return;
     }
     const bool ok = runBatchedFileUpdate(
@@ -698,7 +681,7 @@ void PhotoRepository::markMissing(const QVector<int>& fileIds, const QString& no
     endOwn(own, ok);
 }
 
-// --- Bibliothèque -----------------------------------------------------------
+// --- Library -----------------------------------------------------------------
 
 namespace {
 
@@ -707,7 +690,7 @@ const char* const kLibraryFrom =
     " JOIN library_files lf ON lf.file_id = f.id"
     " JOIN library_versions v ON v.file_id = f.id";
 
-// Qt lie une QString nulle en NULL SQL ; un libelle absent est ici une chaine vide.
+// Qt binds null QString as SQL NULL. Use an empty string for an absent label.
 QString notNull(const QString& value) {
     return value.isNull() ? QStringLiteral("") : value;
 }
@@ -720,8 +703,8 @@ void addIn(QStringList& clauses, QVariantList& binds, const QString& column, con
     clauses << QStringLiteral("%1 IN (%2)").arg(column, holders.join(QLatin1Char(',')));
 }
 
-// Toutes les conditions portent sur la MEME version : une note sur une copie et un
-// mot-cle sur une autre ne font pas une photo qui repond aux deux.
+// Apply every condition to the same version. A rating on one version
+// and a keyword on another do not match a combined filter.
 QString libraryWhere(const LibraryFilter& f, QVariantList& binds, bool hasFilesFts) {
     QStringList c = {QStringLiteral("f.state = 'present'")};
     if (f.minRating > 0) {
@@ -730,7 +713,7 @@ QString libraryWhere(const LibraryFilter& f, QVariantList& binds, bool hasFilesF
     }
     if (f.rejected == QLatin1String("hide")) c << QStringLiteral("v.rejected = 0");
     if (f.rejected == QLatin1String("only")) c << QStringLiteral("v.rejected = 1");
-    // Un etat inconnu (NULL) ne satisfait jamais un filtre choisi.
+    // A chosen filter never matches an unknown (NULL) value.
     if (f.edited == QLatin1String("edited"))   c << QStringLiteral("v.edited = 1");
     if (f.edited == QLatin1String("unedited")) c << QStringLiteral("v.edited = 0");
     if (f.labels || f.unlabeled) {
@@ -752,7 +735,7 @@ QString libraryWhere(const LibraryFilter& f, QVariantList& binds, bool hasFilesF
     addIn(c, binds, QStringLiteral("lf.focal_label"), f.focal);
     addIn(c, binds, QStringLiteral("lf.shutter_label"), f.shutter);
     for (const QString& keyword : f.keywords) {
-        // « a » couvre « a|b » : '}' suit immediatement '|' dans l'ordre binaire.
+        // "a" includes "a|b" because '}' immediately follows '|' in binary order.
         c << QStringLiteral("EXISTS (SELECT 1 FROM library_keywords k WHERE k.version_id = v.id "
                             "AND (k.keyword = ? OR (k.keyword >= ? AND k.keyword < ?)))");
         binds << keyword << keyword + QLatin1Char('|') << keyword + QLatin1Char('}');
@@ -776,8 +759,8 @@ QString libraryWhere(const LibraryFilter& f, QVariantList& binds, bool hasFilesF
             if (f.folderPath == QLatin1String("/")) {
                 c << QStringLiteral("f.directory >= '/' AND f.directory < '0'");
             } else {
-                // Plage contigue [folder, folder0) exploitable par idx_files_state_dir_meta,
-                // raffinee dans l'index couvrant pour exclure /folder-autre.
+                // The contiguous [folder, folder0) range uses idx_files_state_dir_meta.
+                // Refine it in the covering index to exclude siblings such as /folder-other.
                 c << QStringLiteral(
                     "f.directory >= ? AND f.directory < ? "
                     "AND (f.directory = ? OR f.directory >= ?)");
@@ -812,7 +795,7 @@ struct LibraryCursor {
     int fileId = 0;
 };
 
-// Encode un curseur keyset [takenAtOrNull, lastFileId] en Base64URL sans padding.
+// Encode a [takenAtOrNull, lastFileId] keyset cursor in unpadded Base64URL.
 QString encodeLibraryCursor(const QVariant& takenAt, int fileId) {
     QJsonArray arr;
     if (takenAt.isNull() || takenAt.toString().isEmpty())
@@ -825,7 +808,7 @@ QString encodeLibraryCursor(const QVariant& takenAt, int fileId) {
         json.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 }
 
-// Décode et valide un curseur keyset Base64URL [takenAtOrNull, lastFileId].
+// Decode and validate a Base64URL [takenAtOrNull, lastFileId] keyset cursor.
 bool decodeLibraryCursor(const QString& cursor, LibraryCursor* out) {
     if (cursor.isEmpty())
         return false;
@@ -937,12 +920,12 @@ void PhotoRepository::storeLibrary(int fileId, const QString& fingerprint, const
     QSqlDatabase database = db();
     const Own ownTransaction = beginOwn();
     if (ownTransaction == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, storeLibrary abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for storeLibrary";
         return;
     }
     {
-        // Toute modification de versions, mots-cles ou sidecar change le fichier pour
-        // le flux : l'appelant n'ecrit ici que lorsque l'empreinte a vraiment change.
+        // Version, keyword, or sidecar changes stamp the whole file for the feed.
+        // The caller writes only when the fingerprint changes.
         bumpChangeSeq(database);
         QSqlQuery stamp(database);
         run(stamp, QStringLiteral("UPDATE files SET change_seq = %1 WHERE id = ?")
@@ -977,7 +960,7 @@ void PhotoRepository::storeLibrary(int fileId, const QString& fingerprint, const
                     "INSERT OR IGNORE INTO library_keywords (version_id, keyword) VALUES (?, ?)"));
                 if (!kwPrepared) {
                     const auto error = kw.lastError();
-                    qWarning() << "morfPhoto SQL prepare:" << error.nativeErrorCode() << error.text();
+                    qWarning() << "Immage Accelerator SQL prepare:" << error.nativeErrorCode() << error.text();
                 }
             }
             if (kwPrepared) {
@@ -986,7 +969,7 @@ void PhotoRepository::storeLibrary(int fileId, const QString& fingerprint, const
                     kw.bindValue(1, keyword);
                     if (!kw.exec()) {
                         const auto error = kw.lastError();
-                        qWarning() << "morfPhoto SQL exec:" << error.nativeErrorCode() << error.text();
+                        qWarning() << "Immage Accelerator SQL exec:" << error.nativeErrorCode() << error.text();
                     }
                 }
             }
@@ -1002,7 +985,7 @@ QJsonArray PhotoRepository::libraryItems(const QVector<int>& fileIds, const QHas
     QStringList idList;
     idList.reserve(fileIds.size());
     for (int id : fileIds)
-        idList << QString::number(id);    // entiers venus de la base : interpolation sure
+        idList << QString::number(id);    // Integers from the database are safe to interpolate.
     const QString ids = idList.join(QLatin1Char(','));
 
     auto valOrNull = [](const QSqlQuery& q, int idx) -> QJsonValue {
@@ -1066,8 +1049,8 @@ QJsonArray PhotoRepository::libraryItems(const QVector<int>& fileIds, const QHas
 
     QHash<int, QJsonArray> keywords;
     if (!versionIdList.isEmpty()) {
-        // library_keywords est PRIMARY KEY (version_id, keyword) WITHOUT ROWID :
-        // requete directe sans joindre library_versions et deja triee par keyword.
+        // library_keywords uses PRIMARY KEY (version_id, keyword) WITHOUT ROWID.
+        // Query directly in keyword order without joining library_versions.
         QSqlQuery q(db());
         q.exec(QStringLiteral("SELECT version_id, keyword FROM library_keywords "
                               "WHERE version_id IN (%1)").arg(versionIdList.join(QLatin1Char(','))));
@@ -1143,7 +1126,7 @@ QJsonArray PhotoRepository::libraryItems(const QVector<int>& fileIds, const QHas
                     o.insert(QStringLiteral("raw_exif"), d.isObject() ? QJsonValue(d.object()) : QJsonValue(QJsonValue::Null));
                 }
             }
-            // Le client voit ces fichiers sous un autre chemin que le conteneur.
+            // The client sees a different path from the container.
             QString relPath;
             if (root == QLatin1String("/") && filePath.startsWith(QLatin1Char('/'))) {
                 relPath = filePath.mid(1);
@@ -1200,7 +1183,7 @@ QJsonObject PhotoRepository::librarySubfolders(const QString& folder) {
         hasChildren = hasChildren || parts.size() > 1;
     }
     if (q.lastError().isValid()) {
-        qWarning() << "morfPhoto subfolder query:" << q.lastError().nativeErrorCode() << q.lastError().text();
+        qWarning() << "Immage Accelerator subfolder query:" << q.lastError().nativeErrorCode() << q.lastError().text();
         return {};
     }
     QJsonArray items;
@@ -1399,11 +1382,11 @@ QJsonArray PhotoRepository::libraryPhotos(const QVector<int>& fileIds, bool with
     return libraryItems(fileIds, {}, withRaw);
 }
 
-// --- Flux de changements ----------------------------------------------------
+// --- Change feed -------------------------------------------------------------
 
 bool PhotoRepository::changeState(QString* catalogId, qint64* highWater) {
     QSqlDatabase database = db();
-    const bool own = !m_inTransaction && database.transaction();   // lecture : un instantane
+    const bool own = !m_inTransaction && database.transaction();   // Read from one snapshot.
     QSqlQuery q(database);
     const bool ok = run(q, QStringLiteral(
         "SELECT (SELECT value FROM meta WHERE key = 'catalog_id'), "
@@ -1421,8 +1404,8 @@ bool PhotoRepository::changeState(QString* catalogId, qint64* highWater) {
 
 QJsonObject PhotoRepository::libraryChanges(qint64 afterSeq, qint64 afterId, int limit) {
     QSqlDatabase database = db();
-    // Tout dans UNE transaction de lecture : identite, plus haut numero et lignes
-    // viennent du meme instantane (WAL), meme si l'indexation ecrit pendant ce temps.
+    // Read identity, high-water mark, and rows in one WAL snapshot, even
+    // if indexing writes concurrently.
     const bool own = !m_inTransaction && database.transaction();
 
     struct Change {
@@ -1448,8 +1431,8 @@ QJsonObject PhotoRepository::libraryChanges(qint64 afterSeq, qint64 afterId, int
         }
     }
     if (ok) {
-        // Deux sources ordonnees par (change_seq, id), fusionnees : un id n'est jamais
-        // dans les deux (le trigger d'insertion retire la pierre tombale).
+        // Merge two sources ordered by (change_seq, id). The insert trigger
+        // removes tombstones, so an ID never appears in both sources.
         QVector<Change> files;
         QVector<Change> tombs;
         {
@@ -1498,8 +1481,8 @@ QJsonObject PhotoRepository::libraryChanges(qint64 afterSeq, qint64 afterId, int
 
     QJsonArray items;
     if (ok) {
-        // Fiches completes des fichiers presents, via la serialisation de /library
-        // (toutes les versions courantes, jamais un delta de versions).
+        // Serialize complete present entries via /library, including all
+        // current versions.
         QVector<int> presentIds;
         for (const Change& c : rows)
             if (c.kind == 0)
@@ -1516,7 +1499,7 @@ QJsonObject PhotoRepository::libraryChanges(qint64 afterSeq, qint64 afterId, int
             if (c.kind == 0) {
                 const auto it = full.constFind(c.id);
                 if (it == full.constEnd())
-                    continue;   // sans fiche bibliotheque : le prochain storeLibrary le renumerotera
+                    continue;   // The next storeLibrary call will stamp this row.
                 o = it.value();
             } else {
                 o.insert(QStringLiteral("id"), c.id);
@@ -1733,7 +1716,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
                                         {QStringLiteral("only"), rejectedSum}};
         }
     } else {
-        // Chaque liste ignore son propre choix : choisir un boitier ne masque pas les autres.
+        // Each facet ignores its own selection so other values remain visible.
         auto counted = [this](const LibraryFilter& f, const QString& column, const QString& order,
                               bool keepEmpty = false) {
             QVariantList binds;
@@ -1753,7 +1736,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
         };
 
         {
-            // Le groupe RAW d'abord, puis chaque extension, comme la liste du client.
+            // List the RAW group first, then each extension, matching the client.
             const LibraryFilter f = without(&LibraryFilter::kinds);
             QVariantList binds;
             QSqlQuery q(db());
@@ -1827,7 +1810,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
     }
 
     {
-        // Un mot-cle compte sa version une fois, et chaque niveau au-dessus aussi.
+        // Count each version once per keyword and once per ancestor keyword.
         const LibraryFilter f = without(&LibraryFilter::keywords);
         QVariantList binds;
         QSqlQuery q(db());
@@ -1853,7 +1836,7 @@ QJsonObject PhotoRepository::libraryFacets(const LibraryFilter& filter) {
     return o;
 }
 
-// --- Passes -----------------------------------------------------------------
+// --- Indexing passes ---------------------------------------------------------
 
 int PhotoRepository::startRun(const QString& mode, const QString& trigger,
                               const QString& startedAt) {
@@ -1884,13 +1867,12 @@ void PhotoRepository::logError(int runId, const QVariant& path, const QString& s
              "VALUES (?, ?, ?, ?, ?)"), {runId, path, stage, message, when});
 }
 
-// --- Lectures ---------------------------------------------------------------
+// --- Reads -------------------------------------------------------------------
 
 QJsonObject PhotoRepository::statusCounts() {
-    // /status est servi par le thread HTTP UNIQUE et sonde par morfMonitor (timeout
-    // 3 s). summary() (DISTINCT, EXISTS correles) dure plus de 10 s sur une grosse base
-    // pendant une indexation : /status devenait muet et l'activite en cours restait
-    // invisible. Ici, uniquement les trois compteurs que /status expose.
+    // morfMonitor polls /status with a three-second timeout. The full summary
+    // can take over 10 seconds on a large catalog during indexing, blocking
+    // the HTTP thread. Read only the three counters /status exposes.
     auto scalar = [this](const QString& sql) -> int {
         QSqlQuery q(db());
         q.exec(sql);
@@ -1916,10 +1898,8 @@ QJsonObject PhotoRepository::summary() {
     o["files_missing"]  = scalar(QStringLiteral("SELECT COUNT(*) FROM files WHERE state='missing'"));
     o["folders_total"]  = scalar(QStringLiteral("SELECT COUNT(*) FROM folders"));
     o["folders_active"] = scalar(QStringLiteral("SELECT COUNT(*) FROM folders WHERE enabled=1"));
-    // Boîtiers / objectifs / années : dimensions ANALYTIQUES, elles respectent
-    // l'exclusion d'analyse (un dossier sorti des analyses n'y compte plus). Les
-    // totaux bruts de photothèque ci-dessus (total/présentes/disparues, dossiers)
-    // décrivent au contraire TOUTE la base indexée : ils l'ignorent volontairement.
+    // Camera, lens, and year analytics honor user exclusions. The raw totals
+    // above count the entire catalog, including excluded folders.
     o["cameras"]        = scalar(QStringLiteral("SELECT COUNT(DISTINCT camera_model) FROM files "
                                                 "WHERE ") + analyzablePredicate() +
                                                 QStringLiteral(" AND camera_model IS NOT NULL"));
@@ -1928,10 +1908,9 @@ QJsonObject PhotoRepository::summary() {
                                                 QStringLiteral(" AND lens IS NOT NULL"));
     o["years"]          = yearsArr;
 
-    // Couverture du CONTEXTE (morfphoto-context/2), par RÉPERTOIRE de photos présentes.
-    // Trois états distincts : qualified (ligne ok), invalid (ligne invalide), unqualified
-    // (aucun `.morfphoto.json` valide). unqualified n'est jamais fusionné avec INCONNU,
-    // qui est une valeur de `context` (donc comptée parmi les qualifiés).
+    // Count context coverage by directory of present photos. The three states
+    // are qualified, invalid, and unqualified. The explicit context INCONNU
+    // counts as qualified.
     const int dirsTotal = scalar(QStringLiteral(
         "SELECT COUNT(*) FROM (SELECT DISTINCT directory FROM files WHERE state='present')"));
     const int qualified = scalar(QStringLiteral(
@@ -1995,8 +1974,8 @@ QJsonObject PhotoRepository::listPhotos(const QVariantMap& filters, int page, in
             total = q.value(0).toInt();
     }
 
-    // Borner page et taille avant le produit : (page - 1) * pageSize en int deborde
-    // (comportement indefini) pour une page enorme venue de la requete. Calcul en 64 bits.
+    // Clamp pagination before computing the offset in 64 bits to prevent
+    // integer overflow on large client-supplied page numbers.
     constexpr int kMaxPage = 1000000;
     page = qBound(1, page, kMaxPage);
     pageSize = qMax(1, pageSize);
@@ -2004,7 +1983,7 @@ QJsonObject PhotoRepository::listPhotos(const QVariantMap& filters, int page, in
     QVariantList pageBinds = binds;
     pageBinds << pageSize << offset;
     QSqlQuery q(db());
-    // Exclut raw_exif (lourd) ; la fiche complète le donne via getPhoto.
+    // Omit large raw_exif data here. getPhoto returns the full record.
     run(q, QStringLiteral(
              "SELECT id, folder_id, path, directory, filename, extension, file_type, size, mtime, "
              "taken_at, taken_year, make, camera_model, lens, focal_length, focal_length_35mm, "
@@ -2033,16 +2012,15 @@ QStringList PhotoRepository::directorySample(const QString& directory, int count
     if (count < 1)
         count = 1;
     QSqlQuery q(db());
-    // Ordre par prise de vue puis NOM : un RAW et son JPEG (meme prise, meme instant)
-    // tombent cote a cote, ce qui rend la deduplication par radical fiable.
+    // Sort by capture time and filename to keep RAW and JPEG pairs adjacent
+    // for reliable deduplication by stem.
     run(q, QStringLiteral(
              "SELECT path, filename FROM files "
              "WHERE directory = ? AND state = 'present' "
              "ORDER BY taken_at IS NULL, taken_at, filename, id"),
         {directory});
 
-    // Une entree par PRISE : on deduplique par radical (nom sans extension), pour ne
-    // pas compter deux fois le RAW et le JPEG d'une meme photo.
+    // Deduplicate by filename stem so RAW and JPEG versions count as one capture.
     QStringList paths;
     QSet<QString> seenStems;
     while (q.next()) {
@@ -2056,10 +2034,8 @@ QStringList PhotoRepository::directorySample(const QString& directory, int count
         paths << path;
     }
 
-    // Echantillon REPARTI sur tout le dossier, pas les N premieres : deux photos qui
-    // se suivent sont souvent la meme scene (rafale, ou RAW+JPEG deja ecarte). On prend
-    // des prises espacees, centrees dans leur tranche, pour un apercu representatif de
-    // la journee entiere.
+    // Sample from the center of consecutive slices across the directory to
+    // represent the entire day. The first N photos often show a single scene.
     const int n = paths.size();
     if (n <= count)
         return paths;
@@ -2086,7 +2062,7 @@ QJsonObject PhotoRepository::getPhoto(int fileId, bool* found) {
 }
 
 QJsonArray PhotoRepository::distinct(const QString& column, const QString& label) {
-    // `column` vient d'un appelant interne fixe, jamais d'une entrée client.
+    // Only internal callers supply the SQL column.
     QJsonArray arr;
     QSqlQuery q(db());
     q.exec(QStringLiteral("SELECT %1 AS %2, COUNT(*) AS count FROM files "
@@ -2140,14 +2116,13 @@ qint64 PhotoRepository::lastPhotoId() {
 }
 
 QJsonObject PhotoRepository::photoDataset() {
-    // Dictionnaires : chaque chaine repetee (boitier, objectif, type) n'est stockee
-    // qu'une fois ; les colonnes ne portent que son index. Un QHash retient l'index
-    // deja attribue, un QJsonArray garde l'ordre d'apparition (l'index EST la position).
+    // Encode repeated camera, lens, and type strings as dictionary indices.
+    // QHash tracks assigned indices and QJsonArray preserves insertion order.
     QJsonArray camDict, lensDict, typeDict, ctxDict, subjDict;
     QHash<QString, int> camIdx, lensIdx, typeIdx, ctxIdx, subjIdx;
     auto intern = [](const QVariant& v, QJsonArray& dict, QHash<QString, int>& idx) -> QJsonValue {
         if (v.isNull())
-            return QJsonValue::Null;   // valeur absente preservee (jamais un index bidon)
+            return QJsonValue::Null;   // Preserve missing values as null.
         const QString s = v.toString();
         auto it = idx.constFind(s);
         if (it != idx.constEnd())
@@ -2157,23 +2132,21 @@ QJsonObject PhotoRepository::photoDataset() {
         idx.insert(s, n);
         return n;
     };
-    // Un reel brut, ou null si la colonne est NULL (pas de 0 trompeur).
+    // Return the raw number, preserving SQL NULL as JSON null.
     auto num = [](const QVariant& v) -> QJsonValue {
         return v.isNull() ? QJsonValue(QJsonValue::Null) : QJsonValue::fromVariant(v);
     };
 
     QJsonArray takenAt, camera, lens, fileType, focal, focal35, aperture, iso, shutterS, folder;
-    QJsonArray context, subject;   // contexte photographique (morfphoto-context/2)
-    QJsonArray fingerprint;   // empreinte de dedup (une par photo), pour l'analyse multi-sources
+    QJsonArray context, subject;   // Photographic context (morfphoto-context/2)
+    QJsonArray fingerprint;   // One deduplication fingerprint per photo for cross-source analytics
     int count = 0;
 
     QSqlQuery q(db());
-    // Un seul parcours des photos presentes ; ordre chronologique stable et utile.
-    // filename et size ne sont PAS exposes : ils servent uniquement a calculer
-    // l'empreinte (le dataset reste anonyme, seule l'empreinte opaque en sort).
-    // Jointure GAUCHE sur folder_contexts (cle = repertoire) : context/subject sont deux
-    // dimensions INDEPENDANTES, null si le dossier n'est pas qualifie. La distinction
-    // null (aucun .morfphoto.json) vs "INCONNU" (valeur choisie) est ainsi preservee.
+    // Scan present photos once in stable chronological order. Filename and
+    // size are used only to compute the opaque fingerprint. The left join by
+    // directory preserves context and subject as independent dimensions and
+    // distinguishes an unqualified folder (null) from an explicit INCONNU value.
     q.exec(QStringLiteral(
         "SELECT f.taken_at, f.camera_model, f.lens, f.file_type, f.focal_length, "
         "f.focal_length_35mm, f.aperture, f.iso, f.shutter_speed_s, f.folder_id, "
@@ -2211,10 +2184,8 @@ QJsonObject PhotoRepository::photoDataset() {
         {"context", ctxDict}, {"subject", subjDict},
     };
 
-    // Libellés des dossiers : la colonne folder_id porte l'identifiant brut ; cette
-    // table de correspondance id -> libellé permet à la couche d'analyse de filtrer
-    // et d'étiqueter par dossier sans deviner un nom. Libellé = label si présent,
-    // sinon le chemin. Clé en texte (JSON n'a pas de clé entière).
+    // Map folder_id to a label or path for analytics clients to filter and
+    // label by folder. JSON object keys are strings.
     QJsonObject folders;
     {
         QSqlQuery fq(db());
@@ -2229,13 +2200,13 @@ QJsonObject PhotoRepository::photoDataset() {
     };
 }
 
-// --- Contexte photographique par répertoire (morfphoto-context/2) -----------
+// --- Photographic context by directory (morfphoto-context/2) -----------------
 //
-// La table folder_contexts est une PROJECTION reconstructible des `.morfphoto.json`.
-// Le fichier disque reste souverain ; la base n'est qu'un cache d'index.
+// The stored context is a rebuildable projection of .morfphoto.json files.
+// The sidecars are authoritative.
 
 void PhotoRepository::upsertContext(const FolderContext& ctx) {
-    // UPSERT par répertoire (clé unique) : une passe met à jour sans dupliquer.
+    // Upsert by the unique directory key to avoid duplicate rows.
     const QString warnings = ctx.warnings.isEmpty()
         ? QString() : ctx.warnings.join(QLatin1Char(','));
     QSqlQuery q(db());
@@ -2294,11 +2265,11 @@ QJsonObject PhotoRepository::getContext(const QString& directory) {
              "status, warnings, error FROM folder_contexts WHERE directory = ?"),
         {directory});
     if (!q.next()) {
-        // Aucune ligne = aucun `.morfphoto.json` valide : NON QUALIFIÉ (distinct d'INCONNU).
+        // A missing row is unqualified, distinct from the explicit value INCONNU.
         o["status"] = QStringLiteral("unqualified");
         return o;
     }
-    // "invalid" en base reste "invalid" côté API ; sinon "qualified".
+    // Report invalid rows as invalid and others as qualified.
     const QString st = q.value(7).toString();
     o["status"]      = (st == QLatin1String("invalid")) ? QStringLiteral("invalid")
                                                         : QStringLiteral("qualified");
@@ -2326,10 +2297,9 @@ QJsonObject PhotoRepository::getContext(const QString& directory) {
 QJsonArray PhotoRepository::listContexts(const QString& statusFilter) {
     QJsonArray arr;
     QSqlQuery q(db());
-    // Un répertoire par groupe (files.directory) contenant des photos PRÉSENTES, joint
-    // à son contexte éventuel. date = plus ancienne prise de vue du dossier (repli sur
-    // le nom du dossier plus bas). L'exclusion analytique n'entre PAS en jeu ici : la
-    // qualification concerne toute la photothèque indexée.
+    // Group present photos by directory with optional context. Use the oldest
+    // capture for the date, falling back to the folder name below. Qualification
+    // covers the entire catalog, including folders excluded from analytics.
     q.exec(QStringLiteral(
         "SELECT f.directory AS directory, COUNT(*) AS photo_count, MIN(f.taken_at) AS date, "
         "c.status, c.context, c.subject, c.motif, c.description, c.updated, c.warnings "
@@ -2339,7 +2309,7 @@ QJsonArray PhotoRepository::listContexts(const QString& statusFilter) {
     while (q.next()) {
         const QString directory = q.value(0).toString();
         const QVariant rawStatus = q.value(3);
-        // Statut EXPOSÉ : aucune ligne -> unqualified ; ligne invalide -> invalid ; sinon qualified.
+        // Map missing rows to unqualified, invalid rows to invalid, and others to qualified.
         QString status;
         if (rawStatus.isNull())
             status = QStringLiteral("unqualified");
@@ -2358,7 +2328,7 @@ QJsonArray PhotoRepository::listContexts(const QString& statusFilter) {
         o["label"]       = QFileInfo(directory).fileName();
         o["photo_count"] = q.value(1).toInt();
         const QVariant date = q.value(2);
-        // date lisible AAAA-MM-JJ si connue, sinon nom du dossier (souvent daté).
+        // Use a YYYY-MM-DD date when available or the folder name otherwise.
         o["date"] = date.isNull() ? QJsonValue(QFileInfo(directory).fileName())
                                    : QJsonValue(date.toString().left(10));
         o["status"]      = status;
@@ -2389,15 +2359,13 @@ QJsonObject PhotoRepository::latestRun(bool* found) {
     return rowToJson(q);
 }
 
-// --- Purge (suppression DÉFINITIVE) -----------------------------------------
+// --- Permanent purge ---------------------------------------------------------
 //
-// Contrairement au retrait doux (state='deleted', réversible), la purge efface
-// vraiment les lignes : aucune restauration. Réservée à un choix explicite de
-// l'utilisateur (nettoyer un boîtier de test, une année en double, un CD ré-gravé).
+// Explicit purge physically removes rows without a restore path.
+// Use it to clear test scans, duplicate years, or re-created archives.
 
 int PhotoRepository::purgeFolder(int folderId) {
-    // Ordre imposé par la clé étrangère files.folder_id -> folders.id : effacer les
-    // fichiers AVANT la sélection, sinon la suppression du dossier échoue.
+    // Delete files before their folder to satisfy files.folder_id -> folders.id.
     QSqlQuery q1(db());
     run(q1, QStringLiteral("DELETE FROM files WHERE folder_id = ?"), {folderId});
     const int n = q1.numRowsAffected();
@@ -2407,8 +2375,7 @@ int PhotoRepository::purgeFolder(int folderId) {
 }
 
 int PhotoRepository::purgeByYear(int year) {
-    // taken_year est une colonne calculée (année de prise de vue). Toutes les
-    // sélections confondues : c'est une suppression par critère, pas par dossier.
+    // taken_year is computed from capture time. Apply the year criterion across all folders.
     QSqlQuery q(db());
     run(q, QStringLiteral("DELETE FROM files WHERE taken_year = ?"), {year});
     const int n = q.numRowsAffected();
@@ -2423,15 +2390,12 @@ int PhotoRepository::purgeByCamera(const QString& camera) {
 }
 
 int PhotoRepository::purgeAll() {
-    // Remise à zéro complète du domaine : fichiers, sélections et historique des
-    // passes. L'ordre respecte les clés étrangères (enfants d'abord). La base et son
-    // schéma restent en place (aucune migration à rejouer), seulement vidés.
-    // Le catalogue change d'identite : un miroir qui connaissait l'ancien catalog_id
-    // repart de zero au lieu de croire que les pierres tombales le couvrent. Le
-    // compteur change_seq, lui, ne revient jamais en arriere.
+    // Clear files, selections, and pass history in foreign-key order, with
+    // children first. Keep the existing schema. Rotate catalog_id so mirrors
+    // rebuild from the start, and keep change_seq monotonic.
     const Own own = beginOwn();
     if (own == Own::Failed) {
-        qWarning() << "morfPhoto: transaction impossible, purgeAll abandonne";
+        qWarning() << "Immage Accelerator: could not start transaction for purgeAll";
         return 0;
     }
     QSqlQuery qc(db());

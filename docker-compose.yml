@@ -1,6 +1,6 @@
 services:
   morfphoto:
-    image: ${MORFPHOTO_IMAGE:-ghcr.io/rhettus/morfphoto:latest}
+    image: ${MORFPHOTO_IMAGE:-ghcr.io/rhettus/immage-accelerator:0.16.0}
     container_name: morfphoto
     restart: unless-stopped
     ports:

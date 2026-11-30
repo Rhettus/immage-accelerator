@@ -1,14 +1,18 @@
-# Journal des versions - morfPhoto
+# Immage Accelerator changelog
 
-Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
-et du [versionnage sémantique](https://semver.org/lang/fr/).
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.0]
 
 ### Added
 
+- Immage Accelerator is the new name for morfPhoto. The public Docker image
+  moves to `ghcr.io/rhettus/immage-accelerator` with AMD64 and ARM64 builds.
+  Switching the image in an existing Compose deployment reuses its catalog
+  volume, photo mounts, thumbnail cache, and CLIP index.
 - Enable HTTPS in Docker with the optional Caddy override and your own certificate
-  and key. The morfPhoto API stays on container loopback in TLS mode.
+  and key. The API stays on container loopback in TLS mode.
 
 - Serve larger thumbnail variants on demand for visible Justified tiles.
   The variants use separate cache entries for 800, 1600 and 2400 pixel long edges.
@@ -24,7 +28,7 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 
 ### Changed
 
-- NAS grid thumbnails fit within 400 × 400 pixels without upscaling. morfPhoto
+- NAS grid thumbnails fit within 400 × 400 pixels without upscaling. The server
   uses a larger embedded camera preview when available and refreshes the existing
   cache as it warms.
 
@@ -233,7 +237,7 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 - **Per-source read/write mounts, so context qualification can actually write.**
   Pushed SMB sources were always mounted read-only, which made writing the
   `.morfphoto.json` sidecar beside the photos impossible - the qualification screen
-  failed with "Système de fichiers accessible en lecture seulement" even though
+  failed with "Read-only file system" even though
   morfPhoto only ever writes that one sidecar, never the photos. A source can now be
   declared **qualifiable** (`writable`), mounted read/write; archives stay read-only.
   - `POST /api/v1/sources` accepts a `writable` flag (default false, backward
@@ -307,433 +311,413 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 
 ## [0.10.0] - 2026-08-24
 
-### Ajouté
+### Added
 
-- Support du contrat générique **activité en cours** (`activity/1`,
-  `morfSystem/docs/CONTRAT-ACTIVITE.md`). Pendant une indexation, `/status`
-  expose un objet optionnel `activity` (type, état, début, avancement, dossier
-  courant), lu en temps réel par morfMonitor. Absent quand rien ne tourne ;
-  jamais dans le heartbeat beacon.
-- À la fin d'une passe d'indexation, l'activité **terminée** est déclarée à
-  morfAnalytics (`POST /api/monitor/activity`) pour historisation : best-effort,
-  jamais bloquant, URL d'ingestion lue dans `MORFANALYTICS_ACTIVITY_URL` ou
-  `/etc/morfsystem/monitor-activity-url` (même convention que morfDeploy). Sans
-  cible configurée, rien n'est émis : morfPhoto ne dépend jamais de morfAnalytics.
+- Support for the generic in-progress activity contract (`activity/1`,
+  `morfSystem/docs/CONTRAT-ACTIVITE.md`). During indexing, `/status` returns an
+  optional `activity` object with the type, state, start time, progress, and
+  current folder for morfMonitor to read in real time. The object is omitted
+  when idle and from the Beacon heartbeat.
+- After an indexing pass, morfPhoto reports the completed activity to
+  morfAnalytics (`POST /api/monitor/activity`) for its history. Reporting is
+  best-effort and nonblocking. The ingestion URL comes from
+  `MORFANALYTICS_ACTIVITY_URL` or `/etc/morfsystem/monitor-activity-url`, like
+  morfDeploy. Reporting is skipped when no destination is configured.
 
 ## [0.9.10] - 2026-08-23
 
-### Corrigé
+### Fixed
 
-- Un mot de passe SMB erroné remontait « Authentification ✓ / Partage monté ✗
-  mount error(13): Permission denied » (`cifs_mount_failed`), trompeur : le
-  montage échouait en réalité sur `STATUS_LOGON_FAILURE`. `mount.cifs` n'imprime
-  pas le motif NT (seulement « Permission denied ») ; le helper privilégié lit
-  désormais le journal noyau (`dmesg`) après un échec pour classer sur le motif
-  réel. Un mauvais mot de passe est donc catégorisé `auth_failed` (message
-  explicite : vérifier le mot de passe, jamais le PIN), et l'étape
-  d'authentification n'est plus marquée réussie à tort.
+- An incorrect SMB password showed successful authentication followed by a
+  failed mount with `mount error(13): Permission denied` (`cifs_mount_failed`).
+  The underlying error was `STATUS_LOGON_FAILURE`, which `mount.cifs` omits.
+  The privileged helper now reads the kernel log (`dmesg`) after a failed mount
+  to classify the underlying error. Wrong passwords return `auth_failed`
+  and the authentication step shows the failure.
 
 ## [0.9.9] - 2026-08-23
 
-### Ajouté
+### Added
 
-- `GET /api/v1/sources/ready` et verbe helper `probe` : PhotoHub vérifie que le
-  helper setuid est présent, traversable et démarrable avant d'envoyer un mot
-  de passe. Un POST `/sources` refait le même contrôle.
+- `GET /api/v1/sources/ready` and the helper's `probe` command let PhotoHub verify
+  that the setuid helper exists, is accessible, and can start before sending
+  a password. `POST /sources` repeats the check.
 
 ## [0.9.8] - 2026-08-22
 
-### Modifié
+### Changed
 
-- L'indexation commence tout de suite, sans parcours de comptage. Le total
-  (`files_total`) grandit dossier après dossier, ou reprend le `files_seen` de la
-  dernière passe comme estimation. `files_total_final` passe à vrai quand tous les
-  dossiers ont été listés. Le pourcentage s'adapte ; il reste sous 99 % tant que
-  le total n'est pas clos. Un seul walk disque/SMB : pas de charge CPU supplémentaire.
+- Indexing starts immediately without a counting pass. The total
+  (`files_total`) grows as each folder is discovered or uses `files_seen` from
+  the previous pass as an estimate. `files_total_final` becomes true once all
+  folders have been listed. The percentage adapts and stays below 99% until
+  the total is final. A single filesystem traversal avoids additional CPU
+  load on local and SMB sources.
 
 ## [0.9.7] - 2026-08-22
 
-### Modifié
+### Changed
 
-- Pendant le précomptage, `folders_done` avance dossier par dossier (puis revient à 0 à l'indexation) et `files_seen` accumule les fichiers trouvés, pour que PhotoHub puisse afficher un pourcentage de **comptage** distinct du pourcentage d'indexation.
+- During discovery, `folders_done` advances folder by folder and resets to
+  zero for indexing. `files_seen` accumulates the files found, allowing
+  PhotoHub to display a separate counting percentage.
 
 ## [0.9.6] - 2026-08-22
 
-### Corrigé
+### Fixed
 
-- Classification SMB : `STATUS_ACCOUNT_LOCKED_OUT` (souvent suivi de `return code = -13`) n'est plus un `permission_denied` avec authentification marquée OK. Code `account_locked`, étape `smb_auth` en échec. Les messages d'auth rappellent : identifiant = nom Windows, mot de passe = session locale ou compte Microsoft, jamais l'e-mail ni le PIN.
-- Progression d'indexation : précomptage léger des fichiers image (sans EXIF), puis `files_seen / files_total`. `GET /api/v1/index/status` expose `progress.phase` (`discovering` / `indexing`), `files_total` / `percent` à `null` tant que le dénominateur n'est pas fiable. Les dossiers restent une information secondaire.
+- SMB errors with `STATUS_ACCOUNT_LOCKED_OUT`, often followed by
+  `return code = -13`, now return `account_locked` with `smb_auth` marked
+  failed. Authentication messages clarify that Windows uses the account name
+  and local or Microsoft account password, rather than an email or PIN.
+- Indexing progress starts with a lightweight image count without EXIF and
+  then reports `files_seen / files_total`. `GET /api/v1/index/status` exposes
+  `progress.phase` (`discovering` or `indexing`). `files_total` and `percent`
+  remain `null` until the total is reliable. Folder counts remain available.
 
 ## [0.9.5] - 2026-08-22
 
-### Corrigé
+### Fixed
 
-- Helper setuid : `mount.cifs` teste l'UID *réel* (`getuid`), pas l'UID effectif. Sans `setuid(0)` après avoir mémorisé le compte du service, le premier montage échouait (`no match for /mnt/photos_<slug> found in /etc/fstab`) alors que l'authentification SMB avait réussi. Les options `uid=`/`gid=` du CIFS restent celles de l'appelant pour que morfPhoto puisse lire le partage.
-- Ce message n'est plus classé `permission_denied` (ACL Windows) : code `cifs_needs_root` si une ancienne version du helper est encore en place.
+- The setuid helper sets the real UID to zero after retaining the calling
+  service account because `mount.cifs` checks `getuid()`. Previously, the
+  first mount could fail with
+  `no match for /mnt/photos_<slug> found in /etc/fstab` after successful SMB
+  authentication. CIFS still uses the caller's `uid=` and `gid=` options so
+  morfPhoto can read the share.
+- This error now returns `cifs_needs_root` when an older helper is installed,
+  replacing the misleading Windows ACL error `permission_denied`.
 
 ## [0.9.4] - 2026-08-22
 
-### Corrigé
+### Fixed
 
-- Helper privilégié : `QStringLiteral` n'accepte qu'un littéral C, pas une variable (`kFstab`, `kConfigJson`). Remplacé par `QString::fromLatin1` pour compiler sous GCC Linux/ARM.
+- The privileged helper uses `QString::fromLatin1` for the `kFstab` and
+  `kConfigJson` variables because `QStringLiteral` requires a string literal.
+  This fixes builds with GCC on Linux ARM.
 
 ## [0.9.3] - 2026-08-22
 
-### Corrigé
+### Fixed
 
-- Autoconfiguration SMB multi-postes : une machine = un hostname normalisé = un montage `/mnt/photos_<slug>` = un fichier `/etc/morfsystem/smb-photos-<slug>.cred` = une racine. Plus de ressource générique (`/mnt/photos`, `smb-photos.cred`) ni d'identité dérivée de l'IP.
-- Le helper crée le point de montage, vérifie un vrai CIFS lisible (sans `nofail` au test), n'écrit `fstab` qu'ensuite, ajoute la racine à `morfphoto.json` sans toucher aux autres, revalide le JSON, et ne redémarre morfPhoto que si la config a changé.
-- Les erreurs d'authentification (`STATUS_LOGON_FAILURE`) et les autres causes (partage introuvable, hôte injoignable, JSON invalide) remontent classées jusqu'à PhotoHub, avec le détail de l'étape en échec.
+- SMB autoconfiguration uses each machine's normalized hostname to derive a
+  dedicated mount `/mnt/photos_<slug>`, credential file
+  `/etc/morfsystem/smb-photos-<slug>.cred`, and root. This replaces the shared
+  `/mnt/photos` mount and `smb-photos.cred` file and stops using IP addresses
+  as identities.
+- The helper creates the mount point and verifies that CIFS is readable
+  without `nofail` before editing `fstab`. It adds the root to
+  `morfphoto.json`, preserves the existing roots, revalidates the JSON, and
+  restarts morfPhoto only when settings change.
+- PhotoHub receives classified authentication errors (`STATUS_LOGON_FAILURE`)
+  and other failures, including missing shares, unreachable hosts, and
+  invalid JSON, with the failing step.
 
 ## [0.9.2] - 2026-08-21
 
-### Corrigé
+### Fixed
 
-- Helper privilégié : autoriser explicitement l'exécution setuid de Qt (QCoreApplication::setSetuidAllowed) ; sans cela le helper avortait « running setuid, this is a security hole » et le bouton « Envoyer la config » échouait.
-- Copie vendorée de morfdeploy alignée sur 0.17.4 (dossier du helper traversable par le compte de service).
+- The privileged helper explicitly allows setuid execution via
+  `QCoreApplication::setSetuidAllowed`. This avoids Qt aborting with
+  “running setuid, this is a security hole” when PhotoHub sends configuration.
+- Updated the vendored morfDeploy to 0.17.4 so the service account can traverse
+  the helper directory.
 
 ## [0.9.1] - 2026-08-21
 
-### Ajouté
+### Added
 
-- Enregistrement des compilations au niveau CMake (record_compile) : la durée de compile est signalée à morfAnalytics quel que soit le déclencheur (cmake --build direct, morf upgrade, déploiement morfDeploy), plus seulement via morfDeploy.
+- CMake build reporting (`record_compile`) reports compilation durations to
+  morfAnalytics for direct `cmake --build`, `morf upgrade`, and morfDeploy builds.
 
 ## [0.9.0] - 2026-08-21
 
-### Ajouté
+### Added
 
-- Sources SMB poussées par PhotoHub : POST /api/v1/sources monte un partage en lecture seule via un helper privilégié setuid (morfphoto-helper), l'ajoute aux racines et persiste la métadonnée (jamais le mot de passe). Multi-machine, un point de montage /mnt/photos-<hôte> par poste, sans écrasement.
+- When PhotoHub submits an SMB source, `POST /api/v1/sources` uses the setuid
+  `morfphoto-helper` to mount the share read-only, adds the share to the
+  configured roots, and persists metadata without the password. Each
+  workstation gets its own `/mnt/photos-<host>` mount.
 
 ## [0.8.1] - 2026-08-21
 
-### Modifié
+### Changed
 
-- Resynchroniser la copie vendorée de morfdeploy vers 0.17.3.
+- Updated the vendored morfDeploy to 0.17.3.
 
 ## [0.8.0] - 2026-08-20
 
-### Ajouté
+### Added
 
-- Mise à jour de la copie vendorée de morfDeploy 0.14.0 pour le packaging avec
-  provenance vérifiée.
+- Updated the vendored morfDeploy to 0.14.0 for packaging with verified provenance.
 
 ## [0.7.2] - 2026-08-18
 
-### Ajouté
+### Added
 
-- **Déclaration de dépendance système** dans `service.json` : `exiftool` (paquet
-  Debian `libimage-exiftool-perl`), **optionnelle**, `required_for` la capacité
-  `exif`. morfDeploy 0.7.0 la détecte et propose de l'installer lors de
-  `deploy`/`install` ; sans elle, morfPhoto indexe mais les métadonnées EXIF
-  restent vides jusqu'à installation + réindexation. Formalise le prérequis
-  connu. Aucun changement de code du service.
+- `service.json` declares `exiftool` (Debian package `libimage-exiftool-perl`)
+  as an optional dependency for the `exif` capability. morfDeploy 0.7.0 offers
+  to install it during `deploy` or `install`. Without it, morfPhoto indexes
+  files and leaves their EXIF fields empty until installation and reindexing.
 
 ## [0.7.1] - 2026-08-17
 
-### Ajouté
+### Added
 
-- **Déclaration de purge** dans `service.json` : la catégorie `database` (la base
-  d'indexation `photos.db`, sous `state_dir`) est désormais annonçée à morfDeploy,
-  donc effaçable par `service.py purge database` et `morf purge morfPhoto database`
-  (avec `--dry-run`). Emplacement fixe sous `$STATE_DIRECTORY`, purge de type
-  `path` sûre : les photos d'origine ne sont jamais touchées, seule la base d'index
-  (reconstructible par réindexation) est effacée. Aucun changement de code du
-  service : capacité déclarée, exécutée par le socle.
+- `service.json` declares a `database` purge category so morfDeploy can remove
+  the rebuildable index `photos.db` under `$STATE_DIRECTORY` via
+  `service.py purge database` or `morf purge morfPhoto database`. Both support
+  `--dry-run`. Original photos are preserved.
 
 ## [0.7.0] - 2026-08-17
 
-### Ajouté
+### Added
 
-- **Empreinte de dédoublonnage dans le dataset.** `/api/v1/photos/dataset` porte une
-  nouvelle colonne `fingerprint` (une par photo) : empreinte FNV-1a **stable
-  inter-machines** de `nom + taille + date de prise` (le chemin est exclu, car il
-  varie d'un poste à l'autre). Elle permet à morfAnalytics de fusionner plusieurs
-  photothèques du parc en **ne comptant qu'une fois** une photo indexée sur deux postes
-  (même CD, dossier partagé). `filename`/`size` ne sont PAS exposés : le dataset reste
-  anonyme, seule l'empreinte opaque en sort. Colonne **additive** : les consommateurs
-  existants l'ignorent sans changement.
+- `/api/v1/photos/dataset` adds one `fingerprint` per photo, an FNV-1a hash
+  of filename, size, and capture date that is stable across machines.
+  morfAnalytics can use it to count a photo only once across libraries,
+  even if it was indexed on multiple machines. The dataset exposes only
+  the opaque hash. Existing consumers can ignore the additional column.
 
 ## [0.6.0] - 2026-08-17
 
-### Ajouté
+### Added
 
-- **Supports amovibles (CD/DVD, disques d'archive).** Une sélection peut être déclarée
-  `removable` : morfPhoto ne marque **jamais** ses fichiers disparus quand le support
-  est absent. Le cas piège d'un point de montage resté présent mais vide (un CD partagé
-  en SMB puis éjecté renvoie « 0 fichier vu ») ne fait donc plus sortir toute l'archive
-  des données. Les photos gravées restent indexées, donc dans morfAnalytics, support
-  éjecté **et** après un redémarrage du service (la base SQLite est persistante).
-  Un `volume_label` optionnel nomme le disque (« PHOTOS-2015 ») pour le reconnaître.
-- **Exclusion des analyses sans suppression.** `analytics_excluded` sort une sélection
-  des agrégats analytiques (dataset, années, boîtiers, objectifs, focales) **sans effacer
-  ses données** : les fichiers restent indexés et consultables, réversible à tout moment.
-  Les totaux bruts de photothèque (`files_total/present/missing`, dossiers) décrivent
-  toujours toute la base indexée.
-- **Purge définitive, sélective ou totale** (`POST /api/v1/purge`, portées
-  `folder|year|camera|all`). Contrairement au retrait doux (réversible), elle **efface
-  réellement** les lignes de la base ; les fichiers d'origine sur le disque ne sont
-  jamais touchés. Refusée pendant une passe d'indexation.
-- **API dossiers enrichie.** `POST /api/v1/folders` accepte `removable` et `volume_label` ;
-  `PATCH /api/v1/folders/{id}` accepte désormais n'importe quel sous-ensemble de
-  `enabled`, `removable`, `volume_label`, `analytics_excluded` (le détail de la
-  sélection expose ces trois nouveaux champs).
+- Selections can be marked `removable` for CDs, DVDs, and archive drives.
+  morfPhoto keeps the files indexed when the media is absent, even if an SMB
+  mount remains present but empty after ejection. Indexed files remain in
+  morfAnalytics after ejection and service restart. An optional
+  `volume_label` identifies the disk, such as “PHOTOS-2015.”
+- `analytics_excluded` lets users omit selections from the analytical dataset
+  and year, camera, lens, and focal length aggregates. Files stay indexed and
+  searchable, and the exclusion is reversible. Raw catalog totals
+  (`files_total/present/missing` and folders) describe the full index.
+- `POST /api/v1/purge` permanently removes index rows in the
+  `folder|year|camera|all` scopes. The service refuses a purge during indexing
+  and leaves the original files intact.
+- `POST /api/v1/folders` accepts `removable` and `volume_label`.
+  `PATCH /api/v1/folders/{id}` accepts any subset of `enabled`, `removable`,
+  `volume_label`, and `analytics_excluded`. Selection details expose the
+  three new fields.
 
-### Modifié
+### Changed
 
-- **Schéma SQLite v4** : colonnes additives `removable`, `volume_label`,
-  `analytics_excluded` sur `folders`. Migration transparente pour une base existante
-  (valeurs par défaut neutres, aucun historique perdu).
+- SQLite schema v4 adds `removable`, `volume_label`, and
+  `analytics_excluded` to `folders`. Existing databases migrate with
+  neutral defaults and retain their history.
 
 ## [0.5.7] - 2026-08-16
 
-### Retiré
+### Removed
 
-- **`scripts/linux/deploy-config.sh` supprimé, redondant.** Le déploiement de config
-  est centralisé dans morfdeploy (`service.py config push --force`, ou `morf config
-  deploy morfPhoto`) : même effet (remplace la config déployée depuis le dépôt,
-  sauvegarde horodatée, redémarrage), mais **multi-plateforme** (Linux et Windows) et
-  sans script bash par projet. README (FR + EN) repointés.
+- Removed `scripts/linux/deploy-config.sh`. Use
+  `service.py config push --force` or `morf config deploy morfPhoto` on Linux
+  and Windows to deploy repository configuration, back up the previous
+  file, and restart the service. Both language editions of the README
+  document the shared commands.
 
 ## [0.5.6] - 2026-08-15
 
-### Ajouté
+### Added
 
-- **Script `scripts/linux/deploy-config.sh`** (il manquait, alors que morfMonitor
-  l'avait). Il copie `config/morfphoto.json` (ou l'exemple à défaut) vers
-  `/etc/morfsystem/morfphoto/morfphoto.json`, en **sauvegardant** l'ancien fichier
-  (`.bak-<date>`) et en **affichant le diff** appliqué, puis redémarre le service.
-  Contrairement à `service.py update` (qui n'ajoute que les clés manquantes), il
-  **remplace** la valeur déployée - c'est la bonne commande après avoir changé une
-  racine ou `watch.interval_ms`. Options `--no-restart`, `--if-absent`, `--help` ;
-  testable sans root via `MORF_SUDO`/`MORF_CONFIG_DIR`.
+- `scripts/linux/deploy-config.sh` copies `config/morfphoto.json` or the example
+  to `/etc/morfsystem/morfphoto/morfphoto.json`, backs up the old file
+  (`.bak-<date>`), shows the diff, and restarts the service. It replaces
+  deployed configuration after changes such as a new root or
+  `watch.interval_ms`. The script supports `--no-restart`, `--if-absent`,
+  and `--help`, and can be tested without root via `MORF_SUDO` and
+  `MORF_CONFIG_DIR`.
 
 ## [0.5.5] - 2026-08-15
 
-### Modifié
+### Changed
 
-- **Indexation à la demande par défaut.** Le défaut de `watch.interval_ms` passe de
-  86400000 (une fois par jour) à **`0`** : plus aucune passe automatique, ni périodique
-  ni au démarrage. L'indexation ne se fait plus que sur demande explicite (bouton
-  PhotoHub ou `POST /api/v1/index`) - aucune pression de fond sur la machine. Une cadence
-  périodique reste possible en mettant une valeur positive. Exemple de config et README
-  (FR + EN) alignés.
+- Indexing is now on demand by default. `watch.interval_ms` changes from
+  86400000 (daily) to `0`, disabling startup and periodic passes. Trigger
+  indexing in PhotoHub or via `POST /api/v1/index`. A positive interval
+  restores periodic scans. The example configuration and both README
+  editions reflect the new default.
 
 ## [0.5.4] - 2026-08-15
 
-### Modifié
+### Changed
 
-- **Cadence de l'indexation automatique bien moins agressive.** Le défaut passe de
-  **5 minutes à une fois par jour** (`watch.interval_ms` : 300000 -> 86400000). Une
-  passe re-parcourt et `stat` tout l'arbre surveillé plus une sonde par racine :
-  toutes les 5 minutes, cela mettait une pression de fond permanente sur la machine,
-  surtout sur des montages réseau. L'indexation à la demande (bouton PhotoHub /
-  `POST /api/v1/index`) reste évidemment disponible pour prendre les ajouts tout de suite.
+- The default automatic indexing interval increases from five minutes to
+  one day (`watch.interval_ms` changes from 300000 to 86400000). This
+  reduces background traversal and stat calls, particularly on network
+  mounts. PhotoHub and `POST /api/v1/index` still support on-demand scans.
 
-### Ajouté
+### Added
 
-- **Désactivation complète de l'automatique** : `watch.interval_ms` à `0` (ou négatif)
-  supprime toute passe de fond - plus de passe périodique ni de passe au démarrage. La
-  base n'évolue alors que sur demande explicite. Corrige aussi un piège : `0` faisait
-  auparavant tourner le timer en continu.
-- **Cadence exposée dans `/api/v1/index/status`** : objet `watch` `{auto, interval_ms}`,
-  pour savoir côté client si une passe de fond tourne et à quelle fréquence.
+- A zero or negative `watch.interval_ms` disables startup and periodic
+  indexing. Setting zero previously ran the timer continuously.
+- `/api/v1/index/status` includes `watch` (`{auto, interval_ms}`) so clients
+  can see whether periodic indexing is active and how often it runs.
 
 ## [0.5.3] - 2026-08-15
 
-### Ajouté
+### Added
 
-- **Progression d'indexation exposée dans `/api/v1/index/status`.** Pendant une passe,
-  l'état observable porte un objet `progress` : `folders_total` (dénominateur fiable,
-  connu d'avance), `folders_done`, `files_seen` (compteur cumulé) et `current_folder`.
-  L'`Indexer` publie son avancée via un callback (au démarrage, à chaque dossier, et
-  toutes les 200 entrées d'un gros dossier) ; `PhotoModule` la recopie sous verrou pour
-  le thread HTTP. De quoi matérialiser une vraie barre de progression côté PhotoHub.
+- During indexing, `/api/v1/index/status` exposes a `progress` object with
+  `folders_total`, `folders_done`, cumulative `files_seen`, and
+  `current_folder`. `Indexer` publishes progress at startup, at each folder
+  and every 200 entries in larger folders. `PhotoModule` copies it under
+  lock for the HTTP thread so PhotoHub can display a progress bar.
 
 ## [0.5.2] - 2026-08-14
 
-### Corrigé
+### Fixed
 
-- **Troncature des grandes réponses HTTP** dans `HttpServer::reply()`. Resynchronisation
-  du correctif issu du patron `morfTemplateService` : la méthode fermait la connexion
-  sans drainer le tampon d'écriture, ce qui coupait toute réponse dépassant la taille
-  du tampon socket (~20 Ko). On attend désormais que `bytesToWrite()` retombe à zéro
-  avant `disconnectFromHost()`.
-- Resynchronisation de la copie vendorée de **morfBeacon** (`third_party/morf/beacon`)
-  en 0.6.1 : même classe de bug corrigée dans son `StatusServer` (grande réponse
-  `/status` coupée faute de drainage du tampon d'écriture).
+- `HttpServer::reply()` waits for `bytesToWrite()` to reach zero before
+  calling `disconnectFromHost()`. This applies the fix from
+  `morfTemplateService` for responses previously truncated at the socket
+  buffer size (about 20 KB).
+- Updated vendored morfBeacon (`third_party/morf/beacon`) to 0.6.1 for the
+  same fix in its `StatusServer` for large `/status` responses.
 
 ## [0.5.1] - 2026-08-14
 
-### Ajouté
+### Added
 
-- **Table des dossiers dans l'export `/api/v1/photos/dataset`.** La colonne
-  `folder_id` portait l'identifiant brut ; l'export inclut désormais un objet
-  `folders` (id → libellé, le label s'il existe sinon le chemin) pour que la couche
-  d'analyse puisse **filtrer et étiqueter par dossier** sans deviner un nom.
-  Strictement additif.
+- `/api/v1/photos/dataset` adds a `folders` dictionary mapping each
+  `folder_id` to its label (or path when no label is set). Analytics clients
+  can use it to filter and label by folder.
 
 ## [0.5.0] - 2026-08-14
 
-### Ajouté
+### Added
 
-- **`GET /api/v1/photos/dataset` : export compact pour la couche d'analyse.** morfPhoto
-  reste souverain sur ses données ; morfAnalytics doit pouvoir les rapatrier pour les
-  agréger, croiser et filtrer sans jamais lire les fichiers directement. Ce nouvel
-  endpoint renvoie les colonnes analytiques de **toutes les photos présentes**
-  (`taken_at`, boîtier, objectif, type, focale, focale 35 mm, ouverture, ISO, vitesse
-  en secondes, dossier) en **format colonnaire** avec **dictionnaires** pour les
-  chaînes répétées (boîtier/objectif/type) : une seule réponse légère même sur une
-  photothèque de 20 000+ images. Les valeurs restent **brutes** (aucun regroupement,
-  l'interprétation vit chez morfAnalytics) et les **NULL sont préservés** (une donnée
-  EXIF absente reste `null`, jamais un 0 trompeur : la couche d'analyse peut ainsi
-  montrer la qualité réelle des métadonnées). Changement strictement additif : le
-  protocole reste `morfphoto/1`.
+- `GET /api/v1/photos/dataset` exports currently present photos for morfAnalytics
+  to aggregate, cross-reference, and filter. The compact columnar response
+  contains `taken_at`, camera, lens, type, focal length, 35 mm focal length,
+  aperture, ISO, shutter speed in seconds, and folder. Dictionaries encode
+  repeated camera, lens, and type labels. Values are raw and preserve
+  `null` for missing EXIF. The protocol remains `morfphoto/1`.
 
 ## [0.4.0] - 2026-08-14
 
-### Ajouté
+### Added
 
-- **Tolérance à la disparition d'une source pendant l'indexation.** Une racine peut
-  être un montage réseau (SMB/CIFS, NFS...) valide au démarrage d'une passe mais qui
-  disparaît en cours de route (l'hôte du partage s'endort ; le noyau attend le timeout
-  CIFS, jusqu'à ~180 s, avant de retenter). Jusqu'ici ce cas corrompait la base : le
-  scan devenu partiel servait de référence et des fichiers **pourtant toujours présents**
-  étaient marqués disparus. Désormais morfPhoto **ne confond plus absence de source et
-  suppression de fichiers**.
-- **Sonde d'accessibilité bornée dans le temps** (`probeAccessible`) : le stat
-  potentiellement bloquant est déporté sur un thread ; au-delà du délai imparti, la
-  racine est jugée indisponible au lieu de laisser l'indexation rester figée le temps
-  du timeout du montage. Générique à tout montage distant, sans code spécifique à SMB.
-- **Verdict de disparition fiabilisé** : un fichier n'est marqué disparu **que si sa
-  racine a été parcourue entièrement ET répond toujours à la fin**. Un scan incomplet
-  (source perdue en cours) n'applique aucun retrait ; les fichiers déjà acquis restent
-  en base. La racine indisponible est journalisée (stage `availability`) et sa
-  sélection sautée sans s'acharner sur la source (une sonde par racine et par passe).
-- **État de passe `interrupted`** : `index_runs.state` vaut `interrupted` (au lieu de
-  `done`) dès qu'une racine a été indisponible. Exposé via `GET /api/v1/index/status`
-  (`last_run.state`, `last_run.files_unavailable`) et, en compact, dans `GET /status`
-  et `GET /modules` (`last_index_state`) : on distingue une indexation terminée
-  normalement d'une passe interrompue par une source injoignable.
-- **Schéma SQLite v3** : migration incrémentale (ajout de `index_runs.files_unavailable`),
-  appliquée automatiquement à l'ouverture d'une base v2. Le protocole API reste
-  `morfphoto/1` (changements strictement additifs).
+- Indexing tolerates a network source disappearing mid-scan, for example when
+  an SMB host sleeps and the CIFS kernel timeout lasts up to about 180 seconds.
+  Files are marked missing only if their root was scanned in full and still
+  responds at the end. When a source disappears, indexed files are retained,
+  the failure is logged at the `availability` stage, and selections for that
+  root are skipped. Each root is probed once per pass.
+- `probeAccessible` runs a potentially blocking stat on a worker thread with
+  a deadline, so SMB/CIFS, NFS, or other remote mounts can be marked
+  unavailable before the mount timeout expires.
+- An unavailable root marks `index_runs.state` as `interrupted`. The API
+  exposes it in `GET /api/v1/index/status` (`last_run.state`,
+  `last_run.files_unavailable`) and in `GET /status` and `GET /modules`
+  (`last_index_state`).
+- SQLite schema v3 adds `index_runs.files_unavailable` and automatically
+  migrates v2 databases. The API protocol remains `morfphoto/1`.
 
 ### Configuration
 
-- **`watch.availability_timeout_ms`** (défaut 5000) : délai borné des sondes
-  d'accessibilité d'une racine. Documenté dans `config/morfphoto.example.json`.
+- `watch.availability_timeout_ms` sets the root probe deadline and defaults
+  to 5000. See `config/morfphoto.example.json`.
 
 ## [0.3.2] - 2026-08-14
 
-### Corrigé
+### Fixed
 
-- Nettoyage des métadonnées de service héritées du patron morfTemplateService au
-  moment du clonage : suppression du drapeau `template: true` (qui faisait sauter
-  morfPhoto à l'installation via `morf.py install --services`), correction de
-  `status_url` vers le port réservé **8793** au lieu de 8901 (celui du patron,
-  qui provoquait un faux « installed but not running » dans `morf doctor`), et
-  description propre au service. Description de l'unité systemd corrigée aussi.
+- Removed the inherited `template: true` flag so `morf.py install --services`
+  installs morfPhoto. Updated `status_url` to the reserved port **8793**
+  instead of 8901 so `morf doctor` stops reporting a false “installed but not
+  running” error. Updated the service and systemd unit descriptions.
 
 ## [0.3.1] - 2026-08-14
 
-### Modifié
+### Changed
 
-- Resynchronisation de la copie vendorée de **morfBeacon**
-  (`third_party/morf/beacon`) en 0.6.0, alignée sur le dépôt source
-  (`IMetricsProvider.h`, `StatusServer.cpp`). Aucun changement de comportement ;
-  la copie statique reste en phase avec le parc.
+- Updated the vendored morfBeacon (`third_party/morf/beacon`) to 0.6.0,
+  matching upstream `IMetricsProvider.h` and `StatusServer.cpp`. Behavior is
+  unchanged.
 
 ## [0.3.0] - 2026-08-13
 
-### Ajouté
+### Added
 
-- **Prérequis ExifTool rendu explicite.** ExifTool est une dépendance d'exécution
-  obligatoire que `service.py` n'installe pas (paquet système). Sur une machine où
-  il manquait, les fichiers étaient bien indexés mais toutes les métadonnées
-  restaient nulles (boîtiers, objectifs, années à zéro), sans le moindre signal.
-- **Sonde au démarrage** (`ExifExtractor::probe`) : le module photo lance
-  `exiftool -ver` une fois au démarrage et retient le verdict.
-- **Bloc `exiftool` dans l'état observable** (`GET /api/v1/index/status` et
-  `GET /modules`) : `{ available, binary, detail }`. Quand ExifTool est introuvable,
-  `last_error` porte désormais un message explicite (« installer le paquet
-  libimage-exiftool-perl ») plutôt que de laisser l'extraction échouer en silence.
-  Changement strictement additif : le protocole reste `morfphoto/1`.
+- ExifTool is an explicit runtime requirement. `service.py` leaves system
+  package installation to the administrator. Without ExifTool, files were
+  indexed and their metadata silently left empty.
+- `ExifExtractor::probe` runs `exiftool -ver` once at startup and records
+  availability.
+- `GET /api/v1/index/status` and `GET /modules` expose an `exiftool` block
+  (`{available, binary, detail}`). When ExifTool is unavailable, `last_error`
+  reports how to install `libimage-exiftool-perl`. The protocol remains
+  `morfphoto/1`.
 
 ### Documentation
 
-- **README (FR/EN)** : ExifTool documenté comme prérequis d'exécution, avec la
-  commande d'installation (`libimage-exiftool-perl`) et la conduite à tenir sous
-  Windows (PATH ou `binary` en chemin complet).
-- **`config/morfphoto.example.json`** : commentaire sur le bloc `exiftool` rappelant
-  le prérequis système et son effet en cas d'absence.
+- Both README editions describe ExifTool installation with
+  `libimage-exiftool-perl` and how to configure it on Windows through PATH
+  or the full `binary` path.
+- `config/morfphoto.example.json` explains the dependency and what happens
+  when it is absent.
 
 ## [0.2.0] - 2026-08-13
 
-### Ajouté
+### Added
 
-- **`POST /api/v1/folders/{id}/restore`** : restaure un dossier retiré (annule le
-  retrait doux). Le dossier redevient surveillé et une passe d'indexation ravive
-  aussitôt ses fichiers.
-- **Colonne `deleted_at`** exposée dans `GET /api/v1/folders` : distingue un dossier
-  RETIRÉ (retrait doux, horodaté) d'un dossier simplement désactivé. Jusque-là les
-  deux valaient `enabled = 0` ; PhotoHub peut désormais présenter les dossiers
-  retirés dans une fenêtre séparée.
+- `POST /api/v1/folders/{id}/restore` reinstates a soft-deleted folder and
+  immediately rescans its files.
+- `GET /api/v1/folders` returns `deleted_at` to distinguish removed folders
+  from merely disabled folders. PhotoHub can display removed folders
+  separately.
 
-### Modifié
+### Changed
 
-- **Retrait doux** (`DELETE /api/v1/folders/{id}`) : horodate désormais `deleted_at`.
-- **Ré-ajout d'un chemin retiré** (`POST /api/v1/folders`) : restaure le dossier
-  existant au lieu d'échouer sur la contrainte d'unicité ; un chemin déjà surveillé
-  renvoie un message clair.
-- **Schéma SQLite v2** : migration incrémentale (ajout de `folders.deleted_at`),
-  appliquée automatiquement à l'ouverture d'une base v1. Le protocole API reste
-  `morfphoto/1` (changements strictement additifs).
+- `DELETE /api/v1/folders/{id}` records when a folder is soft-deleted in
+  `deleted_at`.
+- `POST /api/v1/folders` restores a previously removed path instead of
+  failing on the uniqueness constraint. Already monitored paths return
+  a clear message.
+- SQLite schema v2 adds `folders.deleted_at` and automatically migrates
+  v1 databases. The API protocol remains `morfphoto/1`.
 
 ## [0.1.1] - 2026-08-11
 
-### Ajouté
+### Added
 
-- **`GET /api/v1/roots`** : expose les racines autorisées (lecture seule ; la
-  configuration reste souveraine). Permet à PhotoHub d'afficher le périmètre
-  permis et de guider l'utilisateur, qui ne peut déclarer une sélection qu'à
-  l'intérieur de ces racines.
+- `GET /api/v1/roots` returns the allowed roots as defined in the
+  configuration. PhotoHub uses them to guide users to paths that can
+  be selected.
 
 ## [0.1.0] - 2026-08-11
 
-Première version. morfPhoto naît comme service C++/Qt à partir du gabarit
-morfTemplateService ; sa première implémentation avait été prototypée en Python
-pour figer les contrats (schéma, API, modèle d'état) avant de passer au C++.
+First release. morfPhoto is a C++/Qt service based on morfTemplateService.
+A Python prototype established the schema, API, and state model before
+the C++ implementation.
 
-### Ajouté
+### Added
 
-- **Service permanent d'indexation d'une photothèque locale.** morfPhoto maintient
-  en continu une base SQLite qui représente l'état réel des dossiers surveillés :
-  il détecte les fichiers nouveaux, modifiés et disparus, en extrait les
-  métadonnées et met la base à jour, sans intervention de l'utilisateur. C'est le
-  propriétaire unique des métadonnées photo de l'écosystème.
-- **Extraction EXIF via ExifTool** (`QProcess` en mode persistant `-stay_open`).
-  Les valeurs sont stockées **brutes** : 49, 50 et 51 mm restent 49, 50 et 51 ; un
-  RAW et son JPEG sont deux lignes distinctes. Aucune interprétation ici.
-- **Indexation incrémentale** fondée sur le triplet `(chemin, taille, mtime)` :
-  seuls les fichiers neufs ou modifiés sont ré-extraits. Un fichier disparu est
-  marqué absent, jamais supprimé (« observer et conserver, jamais détruire »).
-- **Surveillance continue** par réconciliation périodique (cadence configurable).
-  Une seule passe à la fois : une demande concurrente est refusée, jamais empilée.
-- **Base SQLite** propriété exclusive de morfPhoto, avec migrations de schéma
-  (`PRAGMA user_version`) et mode WAL pour lire pendant l'indexation.
-- **API HTTP `/api/v1`** : `photos` (liste paginée + filtrée), `photos/{id}`,
-  `photos/summary`, `photos/{cameras,lenses,focals,years}`, `index` (déclenchement
-  asynchrone) et `index/status`, `folders` (déclaration de sélections sous racines
-  autorisées, avec retrait doux préservant l'historique).
-- **Racines autorisées + sélections** : la configuration définit le périmètre que
-  morfPhoto a le droit d'explorer ; les sélections effectives, gérées via l'API,
-  restent toujours à l'intérieur. Une sélection hors racine est refusée (403),
-  même par requête forgée.
-- **Endpoints socle morfSystem** `/status` et `/healthz`, annonce **morfBeacon**
-  avec la capacité `photo_index`, port de service réservé **8793**.
-- **Multi-plateforme** : Windows, Linux x86_64 et Raspberry Pi (ARM64), sans
-  dépendance tierce hors Qt 6 et ExifTool (morfBeacon est vendoré).
-- **Test de fumée headless** (`test/smoke_main.cpp`, option `MORFPHOTO_BUILD_SMOKE`,
-  lançable par `ctest`) : couvre la classification des types, le garde-fou de
-  périmètre, la souveraineté du mapping EXIF et le cycle d'indexation (verdict
-  incrémental, disparu/ravivé, hors-racine refusé, retrait doux), sans ExifTool.
+- morfPhoto continually maintains a SQLite index of the monitored folders.
+  It detects new, modified, and missing files, extracts metadata, and
+  updates the index automatically. The service owns photo metadata for
+  the morfSystem ecosystem.
+- ExifTool runs via a persistent `QProcess` (`-stay_open`). EXIF values
+  are stored as captured. Focal lengths of 49, 50, and 51 mm stay distinct
+  and RAW and JPEG files have separate rows.
+- Incremental indexing uses the path, size, and modification time to
+  extract only new or modified files. Missing files are marked absent
+  and retained in the index.
+- Continuous monitoring uses configurable periodic reconciliation.
+  Indexing runs one pass at a time and refuses overlapping requests.
+- morfPhoto owns the SQLite database, migrates schemas via
+  `PRAGMA user_version`, and uses WAL to support reads during indexing.
+- The `/api/v1` HTTP API includes paginated, filtered `photos`,
+  `photos/{id}`, `photos/summary`, `photos/{cameras,lenses,focals,years}`,
+  `index` for asynchronous indexing, `index/status`, and `folders` for
+  managing selections with history-preserving removal.
+- Configured roots restrict where users can select monitored folders.
+  The API returns 403 for selections outside those roots.
+- morfSystem endpoints `/status` and `/healthz`, morfBeacon advertisements
+  for `photo_index`, and reserved service port **8793**.
+- Supports Windows, Linux x86_64, and Raspberry Pi (ARM64). Qt 6 and
+  ExifTool are the external dependencies. morfBeacon is vendored.
+- The headless smoke test (`test/smoke_main.cpp`, option
+  `MORFPHOTO_BUILD_SMOKE`, via `ctest`) covers file type classification,
+  root restrictions, EXIF mapping, and the indexing lifecycle without ExifTool.

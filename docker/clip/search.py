@@ -358,7 +358,7 @@ class SemanticSearch:
             hydrate_ms = (time.perf_counter() - t_hyd0) * 1000.0 if top else 0.0
             total_ms = (time.perf_counter() - t0) * 1000.0
             print(
-                f"morfPhoto CLIP search text_ms={text_ms:.1f} sql_ms={sql_ms:.1f} "
+                f"Immage Accelerator CLIP search text_ms={text_ms:.1f} sql_ms={sql_ms:.1f} "
                 f"rank_ms={rank_ms:.1f} hydrate_ms={hydrate_ms:.1f} total_ms={total_ms:.1f} "
                 f"cache_hit={1 if cache_hit else 0} eligible={len(candidates)} "
                 f"indexed={indexed} returned={len(items)}",

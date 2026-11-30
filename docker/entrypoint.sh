@@ -1,5 +1,5 @@
 #!/bin/sh
-# morfPhoto : point d'entree de l'image Docker.
+# Immage Accelerator Docker entrypoint.
 # SPDX-License-Identifier: GPL-3.0-only
 set -eu
 
@@ -8,7 +8,7 @@ if [ "$(id -u)" = "0" ]; then
     PUID="${PUID:-1000}"
     PGID="${PGID:-1000}"
     if [ "$PUID" -eq 0 ]; then
-        echo "morfphoto-entrypoint: PUID must be a non-root UID" >&2
+        echo "Immage Accelerator: PUID must be a non-root UID" >&2
         exit 1
     fi
     if [ "$(stat -c %u:%g /data)" != "$PUID:$PGID" ]; then
@@ -24,22 +24,22 @@ if [ "${MORFPHOTO_TLS:-0}" = 1 ]; then
     hostname="${MORFPHOTO_TLS_HOSTNAME:-}"
     case "$hostname" in
         ""|*[!A-Za-z0-9.-]*|[.-]*|*[.-]|*..*)
-            echo "morfphoto-entrypoint: set MORFPHOTO_TLS_HOSTNAME to the certificate's DNS hostname" >&2
+            echo "Immage Accelerator: set MORFPHOTO_TLS_HOSTNAME to the certificate's DNS hostname" >&2
             exit 1
             ;;
     esac
     for file in /run/morfphoto-tls/cert.pem /run/morfphoto-tls/key.pem; do
         if [ ! -f "$file" ] || [ ! -r "$file" ]; then
-            echo "morfphoto-entrypoint: $file must be readable by UID $(id -u)" >&2
+            echo "Immage Accelerator: $file must be readable by UID $(id -u)" >&2
             exit 1
         fi
     done
     if [ "${MORFPHOTO_TLS_CUSTOM_CA:-0}" = 1 ] && [ ! -r /run/morfphoto-tls/ca.pem ]; then
-        echo "morfphoto-entrypoint: the TLS CA bundle must be readable by UID $(id -u)" >&2
+        echo "Immage Accelerator: the TLS CA bundle must be readable by UID $(id -u)" >&2
         exit 1
     fi
     if ! caddy validate --config /etc/morfsystem/morfphoto/Caddyfile --adapter caddyfile; then
-        echo "morfphoto-entrypoint: check the mounted TLS certificate chain and matching private key" >&2
+        echo "Immage Accelerator: check the mounted TLS certificate chain and matching private key" >&2
         exit 1
     fi
 fi
@@ -47,7 +47,7 @@ export MORFPHOTO_BACKEND_PORT
 BASE_URL="http://127.0.0.1:$MORFPHOTO_BACKEND_PORT"
 MARKER="/data/.photos-registered"
 
-# Affiche le code HTTP. La cle passe par stdin : elle n'apparait jamais dans `ps`.
+# Print the HTTP status. Pass the key via stdin to keep it out of the process list.
 api() {
     if [ -n "${MORFPHOTO_API_KEY:-}" ]; then
         printf 'header = "Authorization: Bearer %s"\n' "$MORFPHOTO_API_KEY" |
@@ -59,19 +59,19 @@ api() {
     fi
 }
 
-# Une base neuve n'a aucune selection : sans cela, le conteneur n'indexerait rien.
-# Une seule fois (marqueur sur le volume), pour respecter un retrait volontaire ensuite.
+# Register /photos on first startup. Record it on the data volume so a deliberate
+# removal is respected on later starts.
 register_photos() {
     tries=0
     until curl -fs "$BASE_URL/healthz" >/dev/null 2>&1; do
         tries=$((tries + 1))
-        [ "$tries" -lt 60 ] || { echo "morfphoto-entrypoint: service injoignable" >&2; return 0; }
+        [ "$tries" -lt 60 ] || { echo "Immage Accelerator: service could not be reached" >&2; return 0; }
         sleep 1
     done
 
     code="$(api /api/v1/folders '{"path":"/photos","label":"photos"}' || true)"
     if [ "$code" != "201" ]; then
-        echo "morfphoto-entrypoint: declaration de /photos refusee (HTTP $code)" >&2
+        echo "Immage Accelerator: could not register /photos (HTTP $code)" >&2
         return 0
     fi
     : > "$MARKER"
@@ -103,7 +103,7 @@ run_clip_worker() {
         if [ $((end_ts - start_ts)) -ge 60 ]; then
             backoff=2
         fi
-        echo "morfphoto-entrypoint: CLIP worker exited with code $rc, restarting in ${backoff}s" >&2
+        echo "Immage Accelerator: CLIP worker exited with code $rc, restarting in ${backoff}s" >&2
         sleep "$backoff"
         backoff=$((backoff * 2))
         if [ "$backoff" -gt 30 ]; then

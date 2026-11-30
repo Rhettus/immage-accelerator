@@ -15,22 +15,19 @@
 class QProcess;
 
 // -----------------------------------------------------------------------------
-// ExifExtractor : enveloppe autour d'ExifTool.
+// ExifExtractor: wrapper around ExifTool.
 //
-// ExifTool est lancé en mode persistant (`-stay_open True -@ -`) : démarrer un
-// process par fichier serait ruineux sur une photothèque de dizaines de milliers
-// d'images. Garder un process ouvert et lui pousser les fichiers un par un, en
-// envoyant des arguments sur son entrée standard puis un `-execute` numéroté ;
-// ExifTool répond par le JSON du fichier suivi d'un marqueur `{readyN}`.
+// ExifTool runs in persistent mode (`-stay_open True -@ -`): starting a process for
+// each file would be costly for a library with tens of thousands of images. Keep one
+// process open and send files one at a time by writing arguments to stdin followed by
+// a numbered `-execute`; ExifTool responds with the file JSON and a `{readyN}` marker.
 //
-// Souveraineté : cette classe RENVOIE les valeurs telles qu'ExifTool les présente.
-// Elle ne corrige rien, n'arrondit rien, ne regroupe rien. La date est demandée
-// au format ISO (`-d`) pour que `taken_year` fonctionne, sans changer l'instant ;
-// la vitesse est conservée sous sa forme lisible (« 1/250 ») ET numérique, l'une
-// n'écrasant jamais l'autre.
+// Authority: this class RETURNS values exactly as ExifTool presents them. It does
+// not correct, round, or group them. Dates are requested in ISO format (`-d`) so
+// `taken_year` works without changing the timestamp. Shutter speed is retained in
+// both readable (`1/250`) and numeric form; neither overwrites the other.
 //
-// Non conçue pour un usage concurrent : un extracteur (donc un process ExifTool)
-// par thread d'indexation.
+// Not designed for concurrent use: one extractor (and ExifTool process) per indexing thread.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
@@ -39,31 +36,31 @@ public:
     ExifExtractor(QString binary, bool stayOpen);
     ~ExifExtractor();
 
-    // Demande aussi les champs de la bibliothèque (mots-clés, étiquette, numéro de série...).
+    // Also request library fields (keywords, label, serial number, etc.).
     void setLibraryTags(bool enabled);
 
-    void open();     // démarre le process persistant (idempotent)
-    void close();    // arrête proprement le process
+    void open();     // start the persistent process (idempotent)
+    void close();    // stop the process cleanly
 
-    // Vérifie qu'ExifTool est joignable, en lançant « binary -ver ». Statique : le
-    // service sonde le prérequis UNE fois au démarrage, pour signaler clairement un
-    // binaire absent plutôt que de laisser chaque fichier échouer en silence (photos
-    // indexées, métadonnées toutes nulles). En cas de succès, `detail` reçoit la
-    // version (« ExifTool 12.76 ») ; sinon, la cause de l'échec.
+    // Check that ExifTool is reachable by running `binary -ver`. Static so the service
+    // can probe the dependency ONCE at startup and report a missing binary clearly,
+    // instead of silently failing for every file (photos indexed with null metadata).
+    // On success, `detail` receives the version (e.g. `ExifTool 12.76`); otherwise,
+    // it receives the cause of the failure.
     static bool probe(const QString& binary, QString* detail = nullptr);
 
-    // Lit les métadonnées d'un fichier. `ok` vaut true en cas de succès ; sinon
-    // `error` décrit l'échec (le runner le journalise et poursuit la passe).
+    // Read a file's metadata. `ok` is true on success; otherwise `error` describes the
+    // failure (the runner logs it and continues the pass).
     ExifData extract(const QString& path, QString* error);
     QHash<QString, QPair<ExifData, QString>> extractBatch(const QStringList& paths, int workers);
 
-    // Mappe une sortie JSON d'ExifTool sur ExifData. Statique et public pour être
-    // testable sans lancer ExifTool (le cœur fragile de la souveraineté des valeurs).
+    // Map ExifTool JSON output to ExifData. Static and public so it can be tested
+    // without launching ExifTool (the fragile core of preserving raw values).
     static ExifData mapTags(const QString& json, QString* error);
     static QSize originalSize(const QJsonObject& tags, bool raw);
 
-    // Position du marqueur « {readyN} » s'il occupe une ligne entiere du flux stay_open,
-    // sinon -1. Public pour le test (un nom de fichier ne doit pas le simuler).
+    // Position of the `{readyN}` marker if it occupies an entire line in the stay_open
+    // stream, otherwise -1. Public for testing (a filename must not spoof the marker).
     static int markerPos(const QByteArray& buf, const QByteArray& marker);
 
 private:
@@ -75,7 +72,7 @@ private:
     QString    m_binary;
     bool       m_stayOpen;
     QProcess*  m_proc = nullptr;
-    int        m_counter = 0;   // numérote les -execute pour synchroniser
+    int        m_counter = 0;   // number -execute commands for synchronization
     bool       m_libraryTags = false;
     std::vector<std::unique_ptr<ExifExtractor>> m_batchWorkers;
 };

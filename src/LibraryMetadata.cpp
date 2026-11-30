@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -23,7 +23,7 @@ namespace morfphoto {
 
 namespace {
 
-// Change si l'interpretation evolue : chaque photo est alors relue une fois.
+// Bump this when interpretation changes so each photo is read again.
 const char* const kFormat = "library1";
 
 const QLatin1String kRdf("http://www.w3.org/1999/02/22-rdf-syntax-ns#");
@@ -42,7 +42,7 @@ QString prefixFor(QStringView uri) {
     return prefixes.value(uri.toString());
 }
 
-// L'historique d'edition est volumineux et n'apporte rien a un filtre.
+// Editing history is large and unnecessary for filters.
 bool isEditPayload(const QString& key) {
     return key == QLatin1String("darktable:history") || key == QLatin1String("darktable:masks_history");
 }
@@ -83,7 +83,7 @@ QVariant textOr(const QString& value, const QJsonObject& raw, const char* rawKey
     return embedded.isEmpty() ? QVariant() : QVariant(embedded.join(QStringLiteral(", ")));
 }
 
-// « 2023:02:19 17:52:53.000 » ou « 2023-02-19T17:52:53 » => « 2023-02-19 17:52:53 ».
+// Normalize "2023:02:19 17:52:53.000" or "2023-02-19T17:52:53" to "2023-02-19 17:52:53".
 QString normalizedDate(const QString& value) {
     static const QRegularExpression pattern(
         QStringLiteral("^(\\d{4})[:-](\\d{2})[:-](\\d{2})(?:[ T](\\d{2}:\\d{2}:\\d{2}))?"));
@@ -95,7 +95,7 @@ QString normalizedDate(const QString& value) {
     return match.captured(4).isEmpty() ? day : day + QLatin1Char(' ') + match.captured(4);
 }
 
-// Formats ecrits par darktable : decimal, « DDD,MM.mmN » ou « DDD,MM,SSN ».
+// darktable writes decimal, "DDD,MM.mmN", or "DDD,MM,SSN".
 QVariant gpsValue(const QString& text) {
     QString value = text.trimmed();
     if (value.isEmpty())
@@ -143,7 +143,7 @@ void assignSidecars(QVector<FileInfo>& files, const QHash<QString, QVector<Sidec
 
     for (auto dir = byDirectory.constBegin(); dir != byDirectory.constEnd(); ++dir) {
         const QHash<QString, int> images = names.value(dir.key());
-        QVector<QPair<QString, SidecarRef>> shared;   // photo.xmp, commun a photo.NEF et photo.JPG
+        QVector<QPair<QString, SidecarRef>> shared;   // photo.xmp, shared by photo.NEF and photo.JPG
         for (SidecarRef ref : dir.value()) {
             const QString base = QFileInfo(ref.path).fileName().chopped(4);
             if (images.contains(base)) {
@@ -163,7 +163,7 @@ void assignSidecars(QVector<FileInfo>& files, const QHash<QString, QVector<Sidec
                 shared.push_back({base, ref});
             }
         }
-        // Passe separee : `photo.NEF.xmp` l'emporte toujours sur `photo.xmp`.
+        // In this separate pass, photo.NEF.xmp always takes precedence over photo.xmp.
         for (const auto& entry : shared) {
             for (int index : stems.value(dir.key()).value(entry.first)) {
                 const auto& known = files[index].sidecars;
@@ -243,7 +243,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
     out.version = version;
     out.sidecar = sidecar ? sidecarPath : QString();
 
-    // Un sidecar darktable fait foi : un mot-cle retire ne doit pas revenir depuis l'image.
+    // Trust the darktable sidecar so keywords removed there stay removed.
     const bool authoritative = sidecar && sidecar->properties.contains(QStringLiteral("darktable:xmp_version"));
     const QJsonObject& raw = base.raw;
 
@@ -253,7 +253,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
     out.rejected = rating < 0;
     out.rating = out.rejected ? 0 : qBound(0, rating, 5);
 
-    // Meme ordre que darktable : xmp:Label, puis ses propres etiquettes.
+    // Match darktable's order: xmp:Label, then its own color labels.
     const QString label = firstOf(sidecar, "xmp:Label");
     const QStringList colors = sidecar ? sidecar->properties.value(QStringLiteral("darktable:colorlabels"))
                                        : QStringList();
@@ -280,7 +280,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
         if (keywords.isEmpty())
             keywords = rawStrings(raw, "Subject");
     }
-    // Les etiquettes « darktable|... » sont sa comptabilite interne, pas des mots-cles.
+    // The "darktable|..." tags are internal bookkeeping.
     for (const QString& keyword : keywords) {
         const QString value = keyword.trimmed();
         if (!value.isEmpty() && value != QLatin1String("darktable")
@@ -289,7 +289,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
     }
     std::sort(out.keywords.begin(), out.keywords.end());
 
-    // Meme test que dt_image_altered : un historique long ne prouve pas une retouche.
+    // Match dt_image_altered. History length alone cannot establish editing.
     const QString current = firstOf(sidecar, "darktable:history_current_hash");
     if (!sidecar) {
         out.edited = false;
@@ -303,7 +303,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
     const QString date = normalizedDate(firstOf(sidecar, "exif:DateTimeOriginal"));
     out.takenAt = date.isEmpty() ? base.takenAt : QVariant(date);
 
-    // locationManaged : une position absente du sidecar a ete retiree volontairement.
+    // When locationManaged is set, an omitted position was removed deliberately.
     const bool managed = firstOf(sidecar, "immage:locationManaged").compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
     const QVariant latitude = gpsValue(firstOf(sidecar, "exif:GPSLatitude"));
     const QVariant longitude = gpsValue(firstOf(sidecar, "exif:GPSLongitude"));
@@ -336,7 +336,7 @@ LibraryVersion mergeVersion(int version, const QString& sidecarPath, const Sidec
 QString decimalLabel(double value, int places) {
     if (!std::isfinite(value) || value <= 0.0 || value > 1e9)
         return {};
-    // Valeur binaire exacte : 2,25 donne 2,3 alors que printf l'arrondirait au pair (2,2).
+    // The exact binary value 2.25 rounds to 2.3 here, while printf rounds to even (2.2).
     quint64 bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
     const int exponent = int((bits >> 52) & 2047) - 1023 - 52;

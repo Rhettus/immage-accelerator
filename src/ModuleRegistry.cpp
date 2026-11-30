@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -59,7 +59,7 @@ IModule* ModuleRegistry::firstOfType(const QString& type) const {
 }
 
 QJsonObject ModuleRegistry::metrics() const {
-    // >>> A ENRICHIR : exposez ici les compteurs pertinents pour votre service.
+    // Add service-specific counters here.
     QJsonObject m;
     m["modules"] = m_modules.size();
     return m;
@@ -72,10 +72,9 @@ QString ModuleRegistry::state() const {
 }
 
 QJsonObject ModuleRegistry::activity() const {
-    // Le premier module qui declare une activite en cours l'emporte. Le contrat
-    // `activity/1` prevoit une activite courante par service (objet unique) ; si
-    // plusieurs modules travaillaient un jour en parallele, ce serait une
-    // evolution explicite du contrat, pas un changement silencieux ici.
+    // Report the first active module. The activity/1 contract defines one active
+    // operation per service. Supporting simultaneous operations would require
+    // a contract change.
     for (IModule* m : m_modules) {
         const QJsonObject a = m->activityJson();
         if (!a.isEmpty())

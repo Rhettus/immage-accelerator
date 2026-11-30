@@ -1,14 +1,21 @@
-# Documentation (English index)
+# Immage Accelerator documentation (English)
 
-The in-depth documentation of morfPhoto is currently **available in
-French only**. Translations are welcome - see [CONTRIBUTING.md](../../CONTRIBUTING.md).
+This guide covers the standalone Immage Accelerator service: a local photo-library
+index, its HTTP API, configuration, Docker deployment, and runtime architecture.
+The project continues [morfPhoto](https://github.com/morfredus/morfphoto); service
+names, config keys, API fields, and persistent identifiers intentionally retain
+legacy `morfphoto` spellings for compatibility.
 
-Until then, here are the existing guides (in French, under [`docs/fr/`](../fr/)):
+## Guides
 
 | Document | What it covers |
 |---|---|
-| [Architecture](../fr/ARCHITECTURE.md) | The classes (`IModule`, `ModuleRegistry`, `HttpServer`, `Service`) and threading. |
+| [Architecture](ARCHITECTURE.md) | Service components, modules, and threading. |
+| [Docker deployment](DOCKER.md) | Fresh installation, migration, TLS, updates, and rollback. |
+| [Filesystem layout](FILESYSTEM.md) | Configuration, persistent state, and program files. |
 
-The root-level documents are already in English:
-[README](../../README.md) · [CHANGELOG](../../CHANGELOG.md) ·
-[ROADMAP](../../ROADMAP.md) · [CONTRIBUTING](../../CONTRIBUTING.md).
+## Project files
+
+[README](../../README.md) · [Changelog](../../CHANGELOG.md) ·
+[Roadmap](../../ROADMAP.md) · [Contributing](../../CONTRIBUTING.md) ·
+[Source repository](https://github.com/Rhettus/immage-accelerator).

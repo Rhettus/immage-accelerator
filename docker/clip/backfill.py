@@ -94,13 +94,13 @@ class PhotoApi:
 
         if len(body) > maximum:
             self._close_conn()
-            raise ValueError("morfPhoto response exceeded size limit")
+            raise ValueError("Immage Accelerator response exceeded size limit")
         if "close" in connection_hdr.lower() or resp.will_close:
             self._close_conn()
         if "gzip" in headers.get("Content-Encoding", "").lower():
             body = gzip.decompress(body)
             if len(body) > maximum:
-                raise ValueError("morfPhoto response exceeded size limit")
+                raise ValueError("Immage Accelerator response exceeded size limit")
         return body
 
     def indexing(self):

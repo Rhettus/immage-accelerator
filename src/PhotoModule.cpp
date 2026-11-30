@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -238,7 +238,7 @@ QByteArray readRawGridThumbnail(const QString& path, int targetEdge, int* previe
     return best;
 }
 
-// Retrouve le détail d'une sélection par son id dans une liste déjà chargée.
+// Find a selection by ID in a list already loaded.
 QJsonObject findById(const QJsonArray& folders, int id) {
     for (const QJsonValue& v : folders) {
         const QJsonObject o = v.toObject();
@@ -653,21 +653,19 @@ struct ThumbnailSupport {
 
 PhotoModule::PhotoModule(const QString& id, const QJsonObject& params, QObject* parent)
     : IModule(id, QStringLiteral("photo"), parent) {
-    // Emplacement de la base : configurable, sinon l'état du service (doctrine
-    // FILESYSTEM.md : /var/lib/morfsystem/morfphoto, seule zone où le service écrit).
+    // Use the configured database path or fall back to the service state directory.
     m_dbPath = params.value(QStringLiteral("db_path")).toString();
     if (m_dbPath.isEmpty())
         m_dbPath = Paths::stateDir(QStringLiteral("morfphoto")) + QStringLiteral("/photos.db");
 
-    // Racines AUTORISÉES : le périmètre que morfPhoto a le droit d'explorer.
+    // Only explore configured and registered roots.
     for (const QJsonValue& v : params.value(QStringLiteral("roots")).toArray())
         m_roots << v.toString();
 
     const QJsonObject watch = params.value(QStringLiteral("watch")).toObject();
     m_intervalMs = watch.value(QStringLiteral("interval_ms")).toInt(m_intervalMs);
     m_scanOnStartup = watch.value(QStringLiteral("scan_on_startup")).toBool(m_scanOnStartup);
-    // Délai borné des sondes d'accessibilité de racine (tolérance aux montages
-    // distants). Configurable : pas de seuil en dur (règle 11 morfSystem).
+    // Allow a configurable deadline for accessibility probes of remote mounts.
     m_probeTimeoutMs = watch.value(QStringLiteral("availability_timeout_ms")).toInt(m_probeTimeoutMs);
     m_realtime   = watch.value(QStringLiteral("realtime")).toBool(false);
     m_debounceMs = watch.value(QStringLiteral("debounce_ms")).toInt(m_debounceMs);
@@ -737,7 +735,7 @@ bool PhotoModule::start() {
         delete m_readRepo;
         m_readRepo = nullptr;
         QMutexLocker lock(&m_stateMutex);
-        m_lastError = QStringLiteral("db: ") + e;   // visible via /modules et /api/v1/index/status
+        m_lastError = QStringLiteral("db: ") + e;   // Reported via /modules and /api/v1/index/status
         return false;
     }
 
@@ -746,22 +744,19 @@ bool PhotoModule::start() {
         m_thumbnailSupport = std::make_shared<ThumbnailSupport>(m_exiftoolBinary, m_stayOpen, m_thumbnailWorkers);
     }
 
-    // Sources SMB poussées par PhotoHub : leurs points de montage sont des racines
-    // autorisées au même titre que celles de la config. Les charger AVANT la
-    // réconciliation, pour qu'une sélection sous un montage poussé reste couverte.
+    // Load PhotoHub SMB mount points as allowed roots before reconciliation so
+    // existing selections under these roots remain covered.
     m_sourceManager.load();
     for (const QString& mp : m_sourceManager.mountpoints())
         if (!m_roots.contains(mp))
             m_roots << mp;
 
-    // Aligner les sélections sur les racines autorisées actuelles (une racine
-    // retirée désactive ses sélections sans effacer l'historique).
+    // Reconcile selections with allowed roots. Removing a root disables its
+    // selections and retains their history.
     reconcileRoots();
 
-    // Sonder le prérequis ExifTool UNE fois, dès le démarrage. Le service tourne
-    // même sans lui (les fichiers restent indexés), mais l'extraction EXIF échoue
-    // alors en silence : on capture le verdict pour l'exposer dans l'état observable
-    // plutôt que de le découvrir en constatant des métadonnées toutes nulles.
+    // Probe ExifTool once at startup so status can explain missing EXIF metadata.
+    // Automatic file indexing works even when ExifTool is absent.
     {
         QString detail;
         const bool ready = ExifExtractor::probe(m_exiftoolBinary, &detail);
@@ -770,8 +765,8 @@ bool PhotoModule::start() {
         m_exiftoolDetail = detail;
     }
 
-    // Une cadence positive active la réconciliation périodique. La première
-    // passe peut être différée jusqu'au premier déclenchement du minuteur.
+    // A positive interval enables periodic reconciliation. The first pass can
+    // wait for the timer.
     if (m_intervalMs > 0) {
         m_watchTimer = new QTimer(this);
         m_watchTimer->setInterval(m_intervalMs);
@@ -847,7 +842,7 @@ void PhotoModule::refreshWatcher() {
 void PhotoModule::submitRealtime() {
     if (m_pendingRealtime.isEmpty())
         return;
-    // Une passe tourne deja : elle a pu manquer ce changement, on repassera apres elle.
+    // An active pass might have missed this change. Queue the scope for later.
     if (triggerIndexScopes(IndexMode::Incremental, m_pendingRealtime, QStringLiteral("inotify"))
             .value(QStringLiteral("accepted")).toBool())
         m_pendingRealtime.clear();
@@ -879,7 +874,7 @@ void PhotoModule::stop() {
         m_watchTimer->deleteLater();
         m_watchTimer = nullptr;
     }
-    // Attendre la fin d'une passe éventuellement en cours avant de fermer la base.
+    // Wait for any active pass to finish before closing the database.
     {
         std::shared_ptr<std::atomic_bool> cancel;
         {
@@ -985,8 +980,8 @@ void PhotoModule::warmThumbnails() {
                 read(candidates.at(index).second);
             }
         };
-        // Un seul lecteur SQLite. Les travailleurs se partagent les chemins
-        // déjà chargés et terminent les lectures engagées avant le checkpoint.
+        // Use one SQLite reader. Workers process already-loaded paths and finish
+        // their current reads before the checkpoint.
         std::vector<std::future<void>> readers;
         const qsizetype lanes = qMin<qsizetype>(workers, candidates.size());
         for (qsizetype lane = 1; lane < lanes; ++lane)
@@ -1008,7 +1003,7 @@ void PhotoModule::warmThumbnails() {
     m_thumbnailWarmPass->setFuture(future);
 }
 
-// --- Indexation -------------------------------------------------------------
+// --- Indexing ---------------------------------------------------------------
 
 QJsonObject PhotoModule::triggerIndex(IndexMode mode, const QVector<int>& folderIds,
                                       const QString& trigger) {
@@ -1026,7 +1021,7 @@ QJsonObject PhotoModule::startPass(IndexMode mode, const QVector<int>& folderIds
     {
         QMutexLocker lock(&m_stateMutex);
         if (m_indexing) {
-            // Une seule passe à la fois : refuser sans empiler.
+            // Allow one active pass and reject overlapping requests.
             QJsonObject o;
             o["accepted"]   = false;
             o["state"]      = QStringLiteral("already_running");
@@ -1039,8 +1034,7 @@ QJsonObject PhotoModule::startPass(IndexMode mode, const QVector<int>& folderIds
         m_startedAt = nowIso();
         m_startedAtEpoch = QDateTime::currentSecsSinceEpoch();
         m_lastError.clear();
-        // Repartir d'une progression vierge : l'ancienne passe ne doit pas laisser
-        // de compteurs résiduels visibles au tout début de la nouvelle.
+        // Clear progress before starting a pass so previous counts are hidden.
         m_progFoldersTotal = 0;
         m_progFoldersDone  = 0;
         m_progFilesSeen    = 0;
@@ -1069,13 +1063,13 @@ void PhotoModule::doPass(IndexMode mode, QVector<int> folderIds, QVector<IndexSc
     {
         QMutexLocker lock(&m_stateMutex);
         pass = ++m_passCounter;
-        // Copie des racines sous verrou : addSource() (thread HTTP) peut en ajouter
-        // une pendant qu'une passe démarre. La passe travaille sur son instantané.
+        // Copy roots under lock because the HTTP thread can add a source as a
+        // pass starts. The pass uses this snapshot.
         roots = m_roots;
     }
     QString error;
     {
-        // Connexion et process ExifTool PROPRES à ce thread de passe.
+        // The indexing thread owns its database connection and ExifTool process.
         PhotoRepository repo(QStringLiteral("morfphoto:index:%1").arg(pass));
         if (repo.open(m_dbPath)) {
             ExifExtractor extractor(m_exiftoolBinary, m_stayOpen);
@@ -1085,8 +1079,8 @@ void PhotoModule::doPass(IndexMode mode, QVector<int> folderIds, QVector<IndexSc
             indexer.setLibraryEnabled(m_library);
             indexer.setExifWorkers(m_exifWorkers);
             indexer.setCancelToken(cancel);
-            // Relais de progression : l'Indexer rappelle depuis CE thread ; on recopie
-            // sous verrou dans les membres lus par observableState() (thread HTTP).
+            // Indexer reports from this thread. Copy progress under lock for
+            // observableState() on the HTTP thread.
             indexer.setProgressCallback([this](const IndexProgress& p) {
                 QMutexLocker lock(&m_stateMutex);
                 m_progFoldersDone   = p.foldersDone;
@@ -1106,7 +1100,7 @@ void PhotoModule::doPass(IndexMode mode, QVector<int> folderIds, QVector<IndexSc
             if (!st.value(QStringLiteral("last_error")).isNull())
                 error = st.value(QStringLiteral("last_error")).toString();
         } else {
-            error = QStringLiteral("ouverture de la base impossible pour la passe");
+            error = QStringLiteral("could not open the database for this pass");
         }
     }
     qint64 startEpoch = 0, filesSeen = 0;
@@ -1123,10 +1117,9 @@ void PhotoModule::doPass(IndexMode mode, QVector<int> folderIds, QVector<IndexSc
     }
     m_writeEpoch.fetch_add(1, std::memory_order_release);
 
-    // Passe terminee : la declarer a morfAnalytics comme activite HISTORIQUE
-    // (contrat `activity/1` §6). Best-effort, hors verrou, jamais bloquant : une
-    // telemetrie muette ne doit pas peser sur l'indexation. On est deja dans le
-    // thread de passe, la synchronicite du POST (timeout court) est sans impact.
+    // Report completed activity to morfAnalytics per activity/1 §6.
+    // This is best-effort, outside the lock, with a short deadline on the
+    // indexing worker after the pass.
     reportIndexActivity(startEpoch, filesSeen, foldersTotal, error);
 }
 
@@ -1136,9 +1129,8 @@ QJsonObject PhotoModule::observableState() const {
     o["state"]      = m_indexing ? QStringLiteral("indexing") : QStringLiteral("idle");
     o["started_at"] = m_indexing ? QJsonValue(m_startedAt) : QJsonValue(QJsonValue::Null);
 
-    // Progression de la passe en cours : le total de dossiers est un dénominateur
-    // fiable (une barre déterminée), le compteur de fichiers montre l'avancée dans un
-    // gros dossier. current_folder null si la passe vient juste de démarrer.
+    // The folder total provides a stable denominator and file counts show
+    // progress within large folders. current_folder is null at startup.
     if (m_indexing) {
         QJsonObject prog;
         prog["phase"]          = m_progPhase.isEmpty()
@@ -1157,8 +1149,7 @@ QJsonObject PhotoModule::observableState() const {
                 prog["percent"] = m_progFilesTotalFinal ? 100.0 : 0.0;
             } else {
                 double pct = 100.0 * double(m_progFilesSeen) / double(m_progFilesTotal);
-                // Tant que le total peut encore grandir, ne jamais afficher 100 % :
-                // le dénominateur n'est pas clos, un 100 % mentirait.
+                // Cap progress below 100% until the file total is final.
                 if (!m_progFilesTotalFinal && pct > 99.0)
                     pct = 99.0;
                 prog["percent"] = qRound(pct * 10.0) / 10.0;
@@ -1170,9 +1161,8 @@ QJsonObject PhotoModule::observableState() const {
         o["progress"] = prog;
     }
 
-    // Cadence de l'indexation automatique : de quoi savoir, côté client, si une
-    // passe de fond tourne et à quelle fréquence (ou si tout est à la demande).
-    // m_intervalMs est fixé à la construction et ne change plus : lecture sûre.
+    // Report whether periodic indexing is active and its frequency.
+    // m_intervalMs is immutable after construction.
     QJsonObject watch;
     watch["auto"]        = (m_intervalMs > 0);
     watch["interval_ms"] = m_intervalMs;
@@ -1181,9 +1171,8 @@ QJsonObject PhotoModule::observableState() const {
         watch["realtime"] = m_watcher->statusJson();
     o["watch"] = watch;
 
-    // État du prérequis ExifTool. Un binaire absent ne fait pas tomber le service
-    // (les fichiers sont indexés), mais laisse les métadonnées vides : le dire ici
-    // évite une enquête sur des colonnes EXIF mystérieusement nulles.
+    // Report ExifTool availability. If missing, files are still indexed
+    // and EXIF metadata is empty.
     QJsonObject exif;
     exif["available"] = m_exiftoolReady;
     exif["binary"]    = m_exiftoolBinary;
@@ -1192,22 +1181,20 @@ QJsonObject PhotoModule::observableState() const {
                                                    : QJsonValue(m_exiftoolDetail);
     o["exiftool"] = exif;
 
-    // last_error : priorité à l'erreur de la dernière passe ; à défaut, un ExifTool
-    // introuvable est une cause d'échec permanente qui mérite ce champ (sinon
-    // l'extraction rate chaque fichier sans que rien ne remonte au niveau module).
+    // Prioritize the last pass error. Otherwise report missing ExifTool so
+    // its persistent extraction failure is visible.
     QString err = m_lastError;
     if (err.isEmpty() && !m_exiftoolReady)
-        err = QStringLiteral("ExifTool introuvable (%1) : les photos sont indexees mais "
-                             "les metadonnees restent vides. Installer le paquet "
+        err = QStringLiteral("ExifTool not found (%1): photos are indexed but "
+                             "EXIF metadata is unavailable. Install "
                              "libimage-exiftool-perl.").arg(m_exiftoolBinary);
     o["last_error"] = err.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(err);
     return o;
 }
 
 QJsonObject PhotoModule::activityJson() const {
-    // Contrat generique `activity/1` : pendant une passe, on decrit l'indexation
-    // en cours ; rien en cours => objet vide (le champ `activity` sera absent de
-    // /status). Meme source verrouillee que observableState().
+    // Return active progress for activity/1 or an empty object when idle
+    // so /status omits it. Use the same locked state as observableState().
     QMutexLocker lock(&m_stateMutex);
     if (!m_indexing)
         return {};
@@ -1224,8 +1211,7 @@ QJsonObject PhotoModule::activityJson() const {
             pct = m_progFilesTotalFinal ? 100.0 : 0.0;
         } else {
             pct = 100.0 * double(m_progFilesSeen) / double(m_progFilesTotal);
-            // Tant que le total peut grandir, ne jamais afficher 100 % : le
-            // denominateur n'est pas clos, un 100 % mentirait.
+            // Cap progress below 100% until the file total is final.
             if (!m_progFilesTotalFinal && pct > 99.0)
                 pct = 99.0;
         }
@@ -1238,9 +1224,8 @@ QJsonObject PhotoModule::activityJson() const {
 
 void PhotoModule::reportIndexActivity(qint64 startEpoch, qint64 filesSeen,
                                       int foldersTotal, const QString& error) const {
-    // Ou envoyer : variable d'environnement d'abord, puis fichier admin partage
-    // (meme convention que morfDeploy). Aucune source => rien n'est emis :
-    // morfPhoto ne depend jamais de morfAnalytics.
+    // Prefer the environment URL over the shared administrator file, as in
+    // morfDeploy. Skip reporting if neither specifies a destination.
     QString url = qEnvironmentVariable("MORFANALYTICS_ACTIVITY_URL").trimmed();
     if (url.isEmpty()) {
         QFile f(QStringLiteral("/etc/morfsystem/monitor-activity-url"));
@@ -1269,9 +1254,8 @@ void PhotoModule::reportIndexActivity(qint64 startEpoch, qint64 filesSeen,
                                           : QStringLiteral("failed");
     payload["metadata"] = meta;
 
-    // POST synchrone avec timeout court : on est dans le thread de passe (deja
-    // termine cote indexation), donc bloquer un instant ici n'impacte pas le
-    // service. QNAM + QEventLoop local pour ne suspendre que ce thread.
+    // Use a synchronous POST with a short timeout after indexing completes.
+    // The local QNAM and QEventLoop suspend only the indexing thread.
     QNetworkAccessManager nam;
     QNetworkRequest req{QUrl(url)};
     req.setHeader(QNetworkRequest::ContentTypeHeader, QByteArrayLiteral("application/json"));
@@ -1285,12 +1269,12 @@ void PhotoModule::reportIndexActivity(qint64 startEpoch, qint64 filesSeen,
     timer.start(3000);
     loop.exec();
     if (!reply->isFinished())
-        reply->abort();                 // timeout : on renonce, sans bruit ni blocage
+        reply->abort();                 // Give up at the deadline.
 
     if (reply->error() != QNetworkReply::NoError)
-        qWarning().noquote() << "morfPhoto: activite non signalee a morfAnalytics ("
+        qWarning().noquote() << "Immage Accelerator: could not report activity to morfAnalytics ("
                              << reply->errorString()
-                             << ") - sans consequence pour l'indexation";
+                             << ")";
     reply->deleteLater();
 }
 
@@ -1336,8 +1320,8 @@ QJsonObject PhotoModule::indexStatus() const {
         o["last_run"] = QJsonValue(QJsonValue::Null);
     }
     o["catalog_revision"] = catalogRevision();
-    // Identite du catalogue et plus haut numero de changement : un miroir compare ces
-    // deux valeurs a les siennes pour savoir s'il est a jour sans lire le flux.
+    // Mirrors can compare catalog identity and high-water mark to determine
+    // whether they need to read the feed.
     QString catalogId;
     qint64 highWater = 0;
     if (repo && repo->changeState(&catalogId, &highWater)) {
@@ -1368,16 +1352,15 @@ QString PhotoModule::catalogRevision() const {
     return rev;
 }
 
-// --- Lectures ---------------------------------------------------------------
+// --- Reads ------------------------------------------------------------------
 
 QJsonObject PhotoModule::summary() const {
     PhotoRepository* repo = readRepo();
     if (!repo)
         return {};
-    // Le resume est couteux (DISTINCT, jointures par repertoire) et PhotoHub l'interroge en
-    // boucle : pendant une indexation, les appels s'empilaient et /status (donc morfMonitor)
-    // comme PhotoHub expiraient. On le garde donc en cache : 10 s au repos, 60 s pendant une
-    // passe (les compteurs bougent, mais un resume legerement perime vaut mieux qu'un service muet).
+    // Cache the summary for 10 seconds while idle and 60 during indexing.
+    // DISTINCT and directory joins caused repeated PhotoHub polls to pile up
+    // and delay /status and morfMonitor.
     bool indexing;
     {
         QMutexLocker lock(&m_stateMutex);
@@ -1426,7 +1409,7 @@ QJsonObject PhotoModule::photoDataset() const {
     return repo ? repo->photoDataset() : QJsonObject{};
 }
 
-// --- Bibliothèque -----------------------------------------------------------
+// --- Library ----------------------------------------------------------------
 
 QJsonObject PhotoModule::cachedLibraryQuery(PhotoRepository* repo, const QString& key,
                                              const std::function<QJsonObject()>& compute) const {
@@ -1699,7 +1682,7 @@ bool PhotoModule::changeState(QString* catalogId, qint64* highWater) const {
     return repo && repo->changeState(catalogId, highWater);
 }
 
-// --- Contexte photographique (morfphoto-context/2) --------------------------
+// --- Photographic context (morfphoto-context/2) ------------------------------
 
 QJsonArray PhotoModule::listContexts(const QString& status) const {
     PhotoRepository* repo = readRepo();
@@ -1717,39 +1700,37 @@ bool PhotoModule::putContext(const QString& directory, const QString& context,
                              const QVariant& description, QJsonObject* out, QString* error) {
     if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
 
-    // Garde-fou de périmètre : n'écrire un `.morfphoto.json` que sous une racine autorisée.
+    // Write .morfphoto.json only within an allowed root.
     if (matchingRoot(directory).isEmpty()) {
-        if (error) *error = QStringLiteral("le dossier %1 n'est sous aucune racine autorisee").arg(directory);
+        if (error) *error = QStringLiteral("directory %1 is not under an allowed root").arg(directory);
         return false;
     }
-    // Contrat V2 : context ET subject obligatoires et dans le vocabulaire gelé. La
-    // tolérance aux valeurs hors vocabulaire vaut à la LECTURE d'un fichier existant,
-    // jamais à l'ÉCRITURE que morfPhoto produit lui-même.
+    // Require both context and subject to use the v2 vocabulary when writing.
+    // Existing sidecars can contain unknown values.
     const QString ctx  = context.trimmed().toUpper();
     const QString subj = subject.trimmed().toUpper();
     if (!ContextFile::isKnownContext(ctx)) {
-        if (error) *error = QStringLiteral("context invalide: %1").arg(context);
+        if (error) *error = QStringLiteral("invalid context: %1").arg(context);
         return false;
     }
     if (!ContextFile::isKnownSubject(subj)) {
-        if (error) *error = QStringLiteral("subject invalide: %1").arg(subject);
+        if (error) *error = QStringLiteral("invalid subject: %1").arg(subject);
         return false;
     }
-    // Ne qualifier qu'un répertoire réellement indexé (contient des photos présentes).
+    // A directory must contain indexed, present photos to be qualified.
     if (!m_readRepo->directoryHasPhotos(directory)) {
-        if (error) *error = QStringLiteral("dossier inconnu ou sans photo indexee: %1").arg(directory);
+        if (error) *error = QStringLiteral("unknown directory or no indexed photos: %1").arg(directory);
         return false;
     }
-    // La source peut dormir (PC éteint la nuit) : son montage réseau figé ferait bloquer
-    // l'écriture ~180 s (timeout CIFS) et gèlerait ce worker HTTP. Sonde bornée d'abord :
-    // une source injoignable renvoie une erreur claire tout de suite au lieu de bloquer.
+    // Probe availability before writing so an unavailable source returns
+    // promptly instead of blocking the HTTP worker for the CIFS timeout.
     if (!probeAccessible(directory, m_probeTimeoutMs)) {
-        if (error) *error = QStringLiteral("source injoignable (endormie ou deconnectee ?) : "
-                                           "impossible d'ecrire le contexte dans %1").arg(directory);
+        if (error) *error = QStringLiteral("source is unreachable (asleep or disconnected?): "
+                                           "could not write context in %1").arg(directory);
         return false;
     }
 
-    // Préserver `created` d'un contexte antérieur ; toujours rafraîchir `updated`.
+    // Preserve an existing created timestamp and refresh updated.
     const QString nowLocal = QDateTime::currentDateTime().toString(Qt::ISODate);
     const QJsonObject existing = m_readRepo->getContext(directory);
     const QJsonValue createdV = existing.value(QStringLiteral("created"));
@@ -1760,12 +1741,11 @@ bool PhotoModule::putContext(const QString& directory, const QString& context,
                                                     created, nowLocal);
     QString werr;
     if (!ContextFile::write(directory, bytes, &werr)) {
-        if (error) *error = QStringLiteral("ecriture du contexte impossible: %1").arg(werr);
+        if (error) *error = QStringLiteral("could not write context: %1").arg(werr);
         return false;
     }
 
-    // Mettre à jour la projection tout de suite (sans attendre une passe), à partir du
-    // fichier réellement écrit (mtime constaté).
+    // Update the projection immediately using the written file's mtime.
     const QString filePath = QDir(directory).filePath(ContextFile::fileName());
     FolderContext fc;
     fc.directory   = directory;
@@ -1969,18 +1949,18 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
 bool PhotoModule::deleteContext(const QString& directory, QJsonObject* out, QString* error) {
     if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
     if (matchingRoot(directory).isEmpty()) {
-        if (error) *error = QStringLiteral("le dossier %1 n'est sous aucune racine autorisee").arg(directory);
+        if (error) *error = QStringLiteral("directory %1 is not under an allowed root").arg(directory);
         return false;
     }
-    // Source endormie : sonde bornée avant de toucher le montage (voir putContext).
+    // Probe availability before accessing the mount, as in putContext().
     if (!probeAccessible(directory, m_probeTimeoutMs)) {
-        if (error) *error = QStringLiteral("source injoignable (endormie ou deconnectee ?) : "
-                                           "impossible de retirer le contexte de %1").arg(directory);
+        if (error) *error = QStringLiteral("source is unreachable (asleep or disconnected?): "
+                                           "could not remove context from %1").arg(directory);
         return false;
     }
     QString rerr;
     if (!ContextFile::remove(directory, &rerr)) {
-        if (error) *error = QStringLiteral("suppression du contexte impossible: %1").arg(rerr);
+        if (error) *error = QStringLiteral("could not remove context: %1").arg(rerr);
         return false;
     }
     m_readRepo->deleteContextRow(directory);
@@ -1989,7 +1969,7 @@ bool PhotoModule::deleteContext(const QString& directory, QJsonObject* out, QStr
     return true;
 }
 
-// --- Dossiers ---------------------------------------------------------------
+// --- Folders ----------------------------------------------------------------
 
 QJsonArray PhotoModule::listFolders() const {
     PhotoRepository* repo = readRepo();
@@ -2020,7 +2000,7 @@ QString PhotoModule::matchingRoot(const QString& path) const {
     return {};
 }
 
-// --- Sources SMB poussées ---------------------------------------------------
+// --- Registered SMB sources -------------------------------------------------
 
 bool PhotoModule::addSource(const QString& host, const QString& share, const QString& username,
                             const QString& password, const QString& hostname, bool writable,
@@ -2042,12 +2022,11 @@ bool PhotoModule::addSource(const QString& host, const QString& share, const QSt
     }
     if (support)
         support->clearDirCache();
-    // Reactiver une selection eventuellement desactivee avant que la racine existe.
-    // Pas d'indexation automatique : PhotoHub la declenche apres choix du dossier.
+    // Reactivate selections disabled before the root existed.
+    // PhotoHub starts indexing once the folder is selected.
     reconcileRoots();
-    // Redemarrage APRES la reponse HTTP, uniquement si morfphoto.json a change :
-    // le client doit voir le service recharger vraiment la racine. Si la config
-    // etait deja correcte, on evite un redemarrage inutile.
+    // After the HTTP response, restart only if morfphoto.json changed so
+    // the service reloads the new root.
     if (src.value(QStringLiteral("restart_needed")).toBool()) {
         QTimer::singleShot(1500, this, [this]() {
             m_sourceManager.scheduleServiceRestart();
@@ -2058,10 +2037,9 @@ bool PhotoModule::addSource(const QString& host, const QString& share, const QSt
 }
 
 QJsonArray PhotoModule::listSources() const {
-    // `mounted` ne dit que « le point de montage existe » : un montage soft survit a la
-    // mort de la machine source. `reachable` ajoute une sonde BORNEE (m_probeTimeoutMs,
-    // jamais un statvfs nu qui figerait ~180 s) pour reperer une source eteinte ou dont
-    // l'adresse a change, et laisser PhotoHub proposer de reconfigurer l'acces.
+    // A soft mount can remain when its host goes offline. The reachable
+    // flag uses a bounded probe to detect an unavailable source so PhotoHub
+    // can offer to reconfigure it.
     QJsonArray out;
     for (const QJsonValue& v : m_sourceManager.listSources()) {
         QJsonObject o = v.toObject();
@@ -2080,28 +2058,25 @@ bool PhotoModule::helperReady(QJsonObject* out, QString* error) const {
 bool PhotoModule::addFolder(const QString& path, const QVariant& label, bool recursive,
                             bool removable, const QVariant& volumeLabel,
                             QJsonObject* out, QString* error) {
-    // Validation « sous racine » : règle de sécurité, portée par le métier, donc
-    // valable quelle que soit la porte (y compris une requête HTTP forgée).
+    // Enforce the root constraint in the domain layer for every caller.
     const QString root = matchingRoot(path);
     if (root.isEmpty()) {
-        if (error) *error = QStringLiteral("le dossier %1 n'est sous aucune racine autorisee").arg(path);
+        if (error) *error = QStringLiteral("directory %1 is not under an allowed root").arg(path);
         return false;
     }
     if (!m_readRepo) { if (error) *error = QStringLiteral("base non ouverte"); return false; }
 
-    // Le chemin est UNIQUE. S'il est déjà connu, ne pas échouer bêtement sur la
-    // contrainte : un chemin retiré se restaure, un chemin déjà surveillé est
-    // signalé tel quel (message clair plutôt qu'« insertion impossible »).
+    // Each path is unique. Restore removed paths and report whether an
+    // existing path is already monitored before attempting to insert.
     bool deleted = false;
     const int existing = m_readRepo->folderIdByPath(path, &deleted);
     if (existing >= 0) {
         if (!deleted) {
-            if (error) *error = QStringLiteral("le dossier %1 est deja surveille").arg(path);
+            if (error) *error = QStringLiteral("directory %1 is already watched").arg(path);
             return false;
         }
-        // Ré-ajout d'un chemin retiré : le restaurer, puis réappliquer les réglages
-        // de support demandés (l'utilisateur peut le re-déclarer amovible et nommer
-        // son volume au passage).
+        // Restore the removed selection and reapply the requested removable-media
+        // settings, including its volume label.
         if (!restoreFolder(existing, out))
             return false;
         m_readRepo->setFolderMedia(existing, removable, volumeLabel);
@@ -2112,7 +2087,7 @@ bool PhotoModule::addFolder(const QString& path, const QVariant& label, bool rec
     }
 
     const int id = m_readRepo->addFolder(path, root, label, recursive, removable, volumeLabel, nowIso());
-    if (id < 0) { if (error) *error = QStringLiteral("insertion impossible"); return false; }
+    if (id < 0) { if (error) *error = QStringLiteral("insertion failed"); return false; }
     m_writeEpoch.fetch_add(1, std::memory_order_release);
     if (out) *out = findById(m_readRepo->listFoldersDetail(), id);
     refreshWatcher();
@@ -2155,12 +2130,11 @@ QJsonObject PhotoModule::purge(const QString& scope, const QVariant& value) {
         o["error"] = QStringLiteral("base non ouverte");
         return o;
     }
-    // Une passe pourrait écrire pendant qu'on efface : refuser la purge tant qu'une
-    // indexation tourne (garde simple, cohérente avec « une seule passe à la fois »).
+    // Refuse purge during indexing to prevent concurrent writes.
     {
         QMutexLocker lock(&m_stateMutex);
         if (m_indexing) {
-            o["error"] = QStringLiteral("indexation en cours, reessayer apres la passe");
+            o["error"] = QStringLiteral("indexing is in progress; retry after the pass");
             return o;
         }
     }
@@ -2168,12 +2142,12 @@ QJsonObject PhotoModule::purge(const QString& scope, const QVariant& value) {
     if (scope == QLatin1String("folder")) {
         bool ok = false;
         const int id = value.toInt(&ok);
-        if (!ok) { o["error"] = QStringLiteral("id de dossier invalide"); return o; }
+        if (!ok) { o["error"] = QStringLiteral("invalid folder id"); return o; }
         deleted = m_readRepo->purgeFolder(id);
     } else if (scope == QLatin1String("year")) {
         bool ok = false;
         const int year = value.toInt(&ok);
-        if (!ok) { o["error"] = QStringLiteral("annee invalide"); return o; }
+        if (!ok) { o["error"] = QStringLiteral("invalid year"); return o; }
         deleted = m_readRepo->purgeByYear(year);
     } else if (scope == QLatin1String("camera")) {
         const QString cam = value.toString();
@@ -2182,7 +2156,7 @@ QJsonObject PhotoModule::purge(const QString& scope, const QVariant& value) {
     } else if (scope == QLatin1String("all")) {
         deleted = m_readRepo->purgeAll();
     } else {
-        o["error"] = QStringLiteral("portee inconnue: %1").arg(scope);
+        o["error"] = QStringLiteral("unknown scope: %1").arg(scope);
         return o;
     }
     m_writeEpoch.fetch_add(1, std::memory_order_release);
@@ -2194,7 +2168,7 @@ QJsonObject PhotoModule::purge(const QString& scope, const QVariant& value) {
 bool PhotoModule::removeFolder(int folderId) {
     if (!m_readRepo || !m_readRepo->getFolder(folderId))
         return false;
-    // Retrait DOUX : historique conservé, sélection désactivée (voir contrat).
+    // Soft-delete the selection and preserve history.
     m_readRepo->softDeleteFolder(folderId, nowIso());
     m_writeEpoch.fetch_add(1, std::memory_order_release);
     refreshWatcher();
@@ -2208,7 +2182,7 @@ bool PhotoModule::restoreFolder(int folderId, QJsonObject* out) {
     m_writeEpoch.fetch_add(1, std::memory_order_release);
     refreshWatcher();
     if (out) *out = findById(m_readRepo->listFoldersDetail(), folderId);
-    // Raviver les fichiers tout de suite plutôt que d'attendre la passe périodique.
+    // Revive the files immediately instead of waiting for periodic indexing.
     triggerIndex(IndexMode::Incremental, {folderId}, QStringLiteral("restore"));
     return true;
 }
@@ -2254,9 +2228,8 @@ QJsonObject PhotoModule::statusJson() const {
         o["files_missing"]  = s.value(QStringLiteral("files_missing"));
         o["folders_active"] = s.value(QStringLiteral("folders_active"));
 
-        // Verdict de la dernière passe, en compact : done|interrupted|null. Permet à
-        // morfMonitor de distinguer une indexation terminée normalement d'une passe
-        // interrompue par une source indisponible, sans parser tout `last_run`.
+        // Report done, interrupted, or null. morfMonitor can distinguish an
+        // unavailable source from a finished pass without parsing last_run.
         bool found = false;
         const QJsonObject run = repo->latestRun(&found);
         o["last_index_state"] = found ? run.value(QStringLiteral("state"))

@@ -20,24 +20,22 @@
 #include "morfphoto/PhotoTypes.h"
 
 // -----------------------------------------------------------------------------
-// Indexer : exécution d'une passe de réconciliation.
+// Indexer: runs a reconciliation pass.
 //
-// Une passe rend la base cohérente avec le disque pour un ensemble de dossiers :
-// parcourir, décider du verdict de chaque fichier (neuf, inchangé, modifié,
-// disparu), extraire l'EXIF des neufs et modifiés, écrire, marquer les disparus,
-// tenir à jour index_runs, journaliser les erreurs sans les avaler.
+// A pass reconciles the database with disk for a set of folders: traverse them,
+// classify each file (new, unchanged, modified, missing), extract EXIF from new and
+// modified files, write results, mark missing files, update index_runs, and log
+// errors instead of swallowing them.
 //
-// Règle forte : UNE SEULE passe à la fois. L'indexeur porte le garde (verrou non
-// bloquant) et l'état observable (idle/indexing, début, dernière erreur). Si une
-// passe tourne déjà, run() renvoie -1 : jamais de file d'attente de rescans.
+// Strong rule: only ONE pass at a time. The indexer owns a non-blocking guard and
+// observable state (idle/indexing, start time, last error). If a pass is already
+// running, run() returns -1; rescans are never queued.
 //
-// Tolérance aux sources distantes : une racine réseau (SMB/CIFS, NFS...) peut
-// disparaître pendant une passe. Une racine indisponible ne doit JAMAIS être prise
-// pour une suppression de fichiers. L'indexeur sonde donc l'accessibilité de la
-// racine avant et après le scan (délai borné), n'applique un verdict de disparition
-// que sur un scan mené jusqu'au bout de façon fiable, et clôt alors la passe en
-// 'interrupted' plutôt qu'en 'done'. Générique à tout montage distant, sans code
-// spécifique à SMB.
+// Tolerate remote sources: a network root (SMB/CIFS, NFS, etc.) can disappear
+// during a pass. An unavailable root must NEVER be treated as file deletion. The
+// indexer probes root availability before and after scanning, with a bounded timeout,
+// and marks files missing only after a reliable, complete scan. Otherwise it ends the
+// pass as `interrupted` instead of `done`. This applies to any remote mount, not only SMB.
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
@@ -50,14 +48,13 @@ inline QString indexModeName(IndexMode m) {
     return m == IndexMode::Full ? QStringLiteral("full") : QStringLiteral("incremental");
 }
 
-// Progression d'une passe, destinée à GET /api/v1/index/status.
-// L'indexation commence tout de suite : pas de parcours dédié au comptage
-// (un second walk doublerait l'I/O, surtout sur un montage réseau).
-// filesTotal < 0 : aucun dénominateur encore (tout début, pas de passe précédente).
-// filesTotalFinal = false : le total peut encore grandir (dossiers restants, ou
-// estimation reprise de la dernière passe) ; le pourcentage s'adapte.
+// Pass progress for GET /api/v1/index/status. Indexing begins immediately; there is
+// no separate counting traversal (a second walk would double I/O, especially over a
+// network mount). filesTotal < 0 means no denominator yet (start of the first pass).
+// filesTotalFinal = false means the total can still grow (folders remain or the
+// estimate from the previous pass is being used); the percentage adjusts.
 struct IndexProgress {
-    QString phase;                 // indexing (conservé pour compatibilité clients)
+    QString phase;                 // indexing (retained for client compatibility)
     int     foldersDone  = 0;
     int     foldersTotal = 0;
     qint64  filesSeen    = 0;
@@ -68,27 +65,26 @@ struct IndexProgress {
 
 class Indexer {
 public:
-    // `probeTimeoutMs` : délai maximal d'attente d'une sonde d'accessibilité de
-    // racine avant de la déclarer indisponible (borne le « ça a l'air figé » face à
-    // un montage réseau muet). Défaut 5 s ; <= 0 = attente illimitée (chemins locaux).
+    // `probeTimeoutMs`: maximum time to wait for a root availability probe before
+    // declaring the root unavailable. This bounds stalls on an unresponsive network
+    // mount. Default 5 s; <= 0 means wait indefinitely (local paths).
     Indexer(PhotoRepository* repo, ExifExtractor* extractor, QStringList roots,
             int probeTimeoutMs = 5000);
 
-    // Lance une passe. Retourne l'identifiant de run, ou -1 si une passe tourne
-    // déjà. `folderIds` vide = tous les dossiers actifs. `trigger` : watch|api|cli.
+    // Start a pass. Returns the run ID, or -1 if a pass is already running. An empty
+    // `folderIds` targets all active folders. `trigger`: watch|api|cli.
     int run(IndexMode mode, const QVector<int>& folderIds, const QString& trigger);
 
-    // Lance une passe ciblée sur des portées normalisées et fusionnées. Retourne
-    // l'identifiant de run, ou -1 si une passe tourne déjà.
+    // Start a pass for normalized, merged scopes. Returns the run ID, or -1 if a pass
+    // is already running.
     int runScopes(IndexMode mode, const QVector<IndexScope>& scopes, const QString& trigger);
 
-    // État observable : { state: idle|indexing, started_at, last_error }.
+    // Observable state: { state: idle|indexing, started_at, last_error }.
     QJsonObject state() const;
 
-    // Suivi de progression d'une passe. Rappelée pendant `run()` : l'indexation
-    // démarre sans attendre un total définitif. Le callback est invoqué DANS le
-    // thread de la passe.
-    // Relève aussi les sidecars XMP et réunit EXIF + XMP (voir LibraryMetadata.h).
+    // Pass progress callback. Called during `run()`: indexing starts without waiting
+    // for a final total. The callback runs IN the pass thread. This also discovers
+    // XMP sidecars and combines EXIF + XMP (see LibraryMetadata.h).
     void setLibraryEnabled(bool enabled) { m_library = enabled; }
     void setExifWorkers(int workers) { m_exifWorkers = workers; }
 
@@ -99,10 +95,10 @@ public:
     bool isCancelled() const { return m_cancel && m_cancel->load(std::memory_order_acquire); }
 
 private:
-    // Réconcilie une sélection. `unavailableRoots` : cache des racines déjà sondées
-    // indisponibles pendant CETTE passe (ne pas re-sonder, ne pas s'acharner sur la
-    // source). Retourne true si la racine de cette sélection était indisponible
-    // (avant ou pendant le scan) : la passe sera alors close en 'interrupted'.
+    // Reconcile one selection. `unavailableRoots` caches roots already found unavailable
+    // during THIS pass (do not probe again or keep retrying the source). Returns true
+    // if this selection's root was unavailable before or during scanning; the pass
+    // will then finish as `interrupted`.
     bool reconcileFolder(const FolderRow& folder, IndexMode mode, int runId,
                          RunCounts& counts, QSet<QString>& unavailableRoots);
     bool reconcileScope(const FolderRow& folder, const QString& scopePath, bool scopeRecursive,
@@ -113,15 +109,15 @@ private:
     void applyLibrary(int fileId, const FileInfo& info, const ExifData* knownExif,
                       int runId, RunCounts& counts);
 
-    // Découverte du CONTEXTE (morfphoto-context/2) pour les répertoires scannés d'une
-    // sélection. Appelée UNIQUEMENT après un scan complet et racine disponible (jamais
-    // sur source muette ou support éjecté : on n'efface pas un contexte à tort). Lit
-    // `.morfphoto.json` par répertoire, idempotent par mtime, upsert/suppression de la
-    // ligne cache. Best-effort : un JSON absent ou invalide ne casse jamais la passe.
+    // Discover CONTEXT (morfphoto-context/2) for directories scanned in a selection.
+    // Called ONLY after a complete scan with the root available (never for an
+    // unresponsive source or ejected medium, so context is not removed by mistake).
+    // Reads `.morfphoto.json` per directory, idempotent by mtime, and upserts/removes
+    // the cached row. Best-effort: missing or invalid JSON never breaks the pass.
     void refreshContexts(const QSet<QString>& directories, int runId, RunCounts& counts);
 
-    // Émet la progression courante vers le callback (si défini). Le contexte de
-    // dossier (m_p*) n'est écrit et lu que dans le thread de la passe : pas de verrou.
+    // Send current progress to the callback, if set. Per-pass folder context (m_p*) is
+    // read and written only in the pass thread, so no lock is needed.
     void reportProgress(qint64 filesSeen) const;
 
     PhotoRepository* m_repo;
@@ -133,13 +129,13 @@ private:
     int              m_exifWorkers = 1;
 
     QMutex          m_runMutex;    // garde « une seule passe » (tryLock)
-    mutable QMutex  m_stateMutex;  // protège l'état observable
+    mutable QMutex  m_stateMutex;  // protects observable state
     bool            m_indexing = false;
     QString         m_startedAt;
     QString         m_lastError;
 
-    // mtime source connu par répertoire, chargé une fois par passe : ne relire un
-    // `.morfphoto.json` que s'il a changé (découverte de contexte idempotente).
+    // Known source mtime per directory, loaded once per pass. Read `.morfphoto.json`
+    // again only if it changed (idempotent context discovery).
     QHash<QString, qint64> m_ctxMtimes;
 
     ProgressFn m_progress;

@@ -1,17 +1,17 @@
 {
-  "_comment": "Deployment facts for this project, read by morfdeploy. The four install steps live in one place for the whole parc; this file states only what is specific to this service. Adding a platform never touches this file.",
+  "_comment": "Project-specific deployment settings read by morfdeploy.",
   "service_name": "morfphoto",
-  "display_name": "morfPhoto",
-  "description": "Permanent photo-library indexing service",
+  "display_name": "Immage Accelerator",
+  "description": "NAS photo library indexing and search service",
   "binary": "morfphoto",
-  "_comment_helper": "Point d'entree privilegie UNIQUE (Linux) : monte un partage SMB en lecture seule sous /mnt/photos_<hostname> quand PhotoHub pousse une source, ecrit smb-photos-<hostname>.cred, persiste fstab et ajoute la racine a morfphoto.json. Installe par morfdeploy setuid 4750, root:<compte-service>, sous /usr/lib/morfsystem/morfphoto/ (hors /opt). Le service HTTP reste non privilegie.",
+  "_comment_helper": "The privileged Linux entry point mounts SMB shares read-only under /mnt/photos_<hostname> when PhotoHub submits a source. It writes smb-photos-<hostname>.cred, updates fstab and adds the root to morfphoto.json. morfdeploy installs it setuid 4750 as root:<service-account> under /usr/lib/morfsystem/morfphoto/. The HTTP service runs unprivileged.",
   "helper_binary": "morfphoto-helper",
-  "_comment_app_dir": "Where the binary and configurations are installed, per platform. Overridden by the MORF_APP_DIR environment variable, which replaces the per-project prefixes (MT_, MN_, MS_) that had already drifted apart.",
+  "_comment_app_dir": "Binary and configuration install directory by platform. MORF_APP_DIR overrides the default.",
   "app_dir": {
     "linux": "/opt/morfphoto",
     "windows": "%ProgramData%/morfphoto"
   },
-  "_comment_configs": "Copied at install. 'overwrite' is false by default because these hold settings edited by hand on the machine. An absolute destination is honoured as-is, which is how the shared parc configuration reaches /etc/morfsystem.",
+  "_comment_configs": "Files copied at install. Overwrite defaults to false to preserve local settings. Absolute destinations are used as specified.",
   "configs": [
     {
       "source": "config/morfphoto.example.json",
@@ -23,21 +23,21 @@
     }
   ],
   "status_url": "http://127.0.0.1:8793/status",
-  "_comment_config_dir": "La configuration vit sous /etc/morfsystem/<service> : un point d'entree UNIQUE dans /etc pour tout le parc, et non a cote du binaire dans /opt. Effacer /opt/<service> pour reinstaller proprement n'emporte donc pas les reglages.",
+  "_comment_config_dir": "Administrator configuration is stored separately from the binary so reinstalling the application preserves settings.",
   "config_dir": {
     "linux": "/etc/morfsystem/morfphoto",
     "windows": "%ProgramData%/morfsystem/morfphoto"
   },
-  "_comment_state_dir": "L'ETAT PERSISTANT (cles, coffre, curseurs, sequences de sync, index, derniere execution) vit sous /var/lib/morfsystem/<service> : distinct de la config (/etc, admin, lecture seule) et du programme (/opt). Sous Linux, l'unite declare StateDirectory=morfsystem/<service> : systemd cree ce dossier possede par le user du service. Le service resout sa racine d'etat via $STATE_DIRECTORY (repli /var/lib/morfsystem/<service>). Ne jamais y mettre de config admin, ni mettre d'etat dans /etc (c'est ce qui rendait le coffre morfCollector inecrivable). Sauvegarder /var/lib = sauvegarder tout ce qui est vivant.",
+  "_comment_state_dir": "Persistent service data lives under /var/lib/morfsystem/<service>. On Linux, systemd creates the directory for the service account using StateDirectory. The service uses $STATE_DIRECTORY when set.",
   "state_dir": {
     "linux": "/var/lib/morfsystem/morfphoto",
     "windows": "%ProgramData%/morfsystem/morfphoto/state"
   },
-  "_comment_purge": "Donnees effacables declarees par morfPhoto (contrat complet : morfSystem/docs/FILESYSTEM.md). La base d'indexation vit a un emplacement FIXE sous state_dir ($STATE_DIRECTORY), donc un purge de type 'path' est sur et correct. Les photos d'origine sur disque ne sont JAMAIS touchees : seule la base d'index est effacee, reconstructible par une reindexation (mais les selections/etat memorises dans la base sont perdus, d'ou destructive: true). Les overrides (morfphoto.overrides.json) ne sont pas purges : ce sont des choix utilisateur.",
+  "_comment_purge": "Purging the database removes photos.db from the state directory and discards saved selections. Reindexing rebuilds the database. Original files and morfphoto.overrides.json are preserved.",
   "purge": [
     {
       "id": "database",
-      "label": "Base d'indexation photo (reindexable ; perd les selections memorisees)",
+      "label": "Photo index (can be rebuilt, clears saved selections)",
       "destructive": true,
       "type": "path",
       "base": "state",
@@ -46,7 +46,7 @@
       ]
     }
   ],
-  "_comment_system_dependencies": "exiftool est une dependance OPTIONNELLE : morfPhoto indexe sans elle, mais les metadonnees EXIF (boitiers, objectifs, annees) restent vides tant qu'elle n'est pas installee, puis une reindexation complete les remplit. morfDeploy proposera de l'installer lors de deploy/install ; refus possible (capacite EXIF indisponible).",
+  "_comment_system_dependencies": "ExifTool is optional. Without it, the service indexes files without EXIF metadata. Install ExifTool and perform a full reindex to add the metadata.",
   "system_dependencies": [
     {
       "id": "exiftool",
@@ -66,7 +66,7 @@
     },
     {
       "id": "qt-sqlite-driver",
-      "label": "Pilote SQLite de Qt",
+      "label": "Qt SQLite driver",
       "required_for": [
         "storage"
       ],

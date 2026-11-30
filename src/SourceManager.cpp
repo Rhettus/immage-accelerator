@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -81,39 +81,40 @@ bool SourceManager::helperReady(QJsonObject* out, QString* error) const {
         (*out)[QStringLiteral("ok")] = false;
         (*out)[QStringLiteral("code")] = QStringLiteral("linux_only");
         (*out)[QStringLiteral("detail")] = QStringLiteral(
-            "le helper privilegie ne sert que sur l'hote Linux de morfPhoto");
+            "the privileged helper is available only on Linux");
     }
-    if (error) *error = QStringLiteral("le helper privilegie ne sert que sous Linux");
+    if (error) *error = QStringLiteral("the privileged helper is available only on Linux");
     return false;
 #else
     const QFileInfo fi(m_helperPath);
     const QFileInfo dir(fi.absolutePath());
     if (!dir.exists() || !dir.isDir())
         return fail(QStringLiteral("helper_dir_absent"),
-                    QStringLiteral("dossier du helper absent (%1) : reinstaller le paquet morfPhoto")
+                    QStringLiteral("helper directory is missing (%1): reinstall the package containing morfphoto-helper")
                         .arg(dir.absoluteFilePath()));
-    // x sur un dossier = le parcourir. 750 root:root : le service ne voit pas le binaire.
+    // Traversing the helper's directory requires execute permission. Mode 0750
+    // with root:root ownership prevents access by the service account.
     if (!dir.isReadable() || !dir.isExecutable())
         return fail(QStringLiteral("helper_dir_inaccessible"),
                     QStringLiteral(
-                        "dossier du helper non traversable (%1). Attendu : 750 root:<compte du service>")
+                        "helper directory cannot be traversed (%1). Expected: 750 root:<service account>")
                         .arg(dir.absoluteFilePath()));
     if (!fi.exists() || !fi.isFile())
         return fail(QStringLiteral("helper_absent"),
-                    QStringLiteral("helper privilegie absent (%1) : reinstaller le paquet morfPhoto")
+                    QStringLiteral("privileged helper is missing (%1): reinstall the package containing morfphoto-helper")
                         .arg(m_helperPath));
     if (!fi.isExecutable())
         return fail(QStringLiteral("helper_not_executable"),
                     QStringLiteral(
-                        "helper present mais non executable par ce compte (%1). "
-                        "Attendu : 4750 root:<compte du service>")
+                        "this account cannot execute the helper (%1). "
+                        "Expected: 4750 root:<service account>")
                         .arg(m_helperPath));
 
     QProcess helper;
     helper.start(m_helperPath, {QStringLiteral("probe")});
     if (!helper.waitForStarted(8000)) {
         return fail(QStringLiteral("helper_not_startable"),
-                    QStringLiteral("helper non demarrable (%1) : %2")
+                    QStringLiteral("privileged helper could not start (%1): %2")
                         .arg(m_helperPath, helper.errorString()));
     }
     helper.waitForFinished(8000);
@@ -127,7 +128,7 @@ bool SourceManager::helperReady(QJsonObject* out, QString* error) const {
         return fail(report.value(QStringLiteral("code")).toString(QStringLiteral("helper_probe_failed")),
                     !detail.isEmpty() ? detail
                     : (!errOut.isEmpty() ? errOut
-                       : QStringLiteral("le helper a refuse le controle probe")));
+                       : QStringLiteral("helper rejected the probe check")));
     }
     if (out) {
         *out = report;
@@ -151,24 +152,24 @@ bool SourceManager::addSource(const QString& host, const QString& share, const Q
 #ifndef Q_OS_UNIX
     Q_UNUSED(host); Q_UNUSED(share); Q_UNUSED(username);
     Q_UNUSED(password); Q_UNUSED(hostname); Q_UNUSED(writable); Q_UNUSED(out);
-    if (error) *error = QStringLiteral("les sources SMB poussees ne sont montables que sur un hote Linux");
+    if (error) *error = QStringLiteral("pushed SMB sources can only be mounted on a Linux host");
     return false;
 #else
     if (host.isEmpty() || share.isEmpty() || username.isEmpty()) {
-        if (error) *error = QStringLiteral("host, share et username sont obligatoires");
+        if (error) *error = QStringLiteral("host, share, and username are required");
         return false;
     }
-    // Identite = hostname Windows, jamais l'IP de connexion. Toutes les machines
-    // suivent la meme convention (pas de premiere source "generique").
+    // Use the source machine's Windows hostname as its identity. The same
+    // convention applies to every source, regardless of its connection IP.
     if (hostname.trimmed().isEmpty() || looksLikeIpv4(hostname)) {
         if (error) *error = QStringLiteral(
-            "le hostname de la machine source est obligatoire "
-            "(identifiant canonique, distinct de l'adresse IP)");
+            "the source machine's hostname is required "
+            "(use its canonical name instead of the IP address)");
         return false;
     }
     const QString slug = hostnameSlug(hostname);
     if (!isValidSourceSlug(slug)) {
-        if (error) *error = QStringLiteral("hostname inexploitable pour nommer le montage");
+        if (error) *error = QStringLiteral("hostname cannot be used to name the mount");
         return false;
     }
     const QString mountpoint = mountpointForSlug(slug);
@@ -180,12 +181,12 @@ bool SourceManager::addSource(const QString& host, const QString& share, const Q
     }
 
     QProcess helper;
-    // 6e argument : mode de montage. rw = source qualifiable (morfPhoto y ecrit le
-    // sidecar), ro = archive en lecture seule.
+    // Argument six sets the mount mode. Read/write permits sidecar edits,
+    // while read-only is appropriate for archives.
     const QString mode = writable ? QStringLiteral("rw") : QStringLiteral("ro");
     helper.start(m_helperPath, {QStringLiteral("mount"), host, share, slug, mode});
     if (!helper.waitForStarted(10000)) {
-        if (error) *error = QStringLiteral("helper privilegie introuvable ou non demarrable (%1)")
+        if (error) *error = QStringLiteral("privileged helper not found or could not be started (%1)")
                                 .arg(m_helperPath);
         return false;
     }
@@ -206,7 +207,7 @@ bool SourceManager::addSource(const QString& host, const QString& share, const Q
         if (error) {
             *error = !detail.isEmpty() ? detail
                    : (!errOut.isEmpty() ? errOut
-                   : QStringLiteral("le helper a refuse ou echoue le montage"));
+                   : QStringLiteral("helper rejected or failed the mount"));
         }
         if (out) {
             *out = report;
@@ -217,8 +218,8 @@ bool SourceManager::addSource(const QString& host, const QString& share, const Q
         return false;
     }
 
-    // Metadonnees non secretes. Upsert par slug/mountpoint : re-pousser la meme
-    // machine ne duplique rien et ne touche pas une autre source.
+    // Store non-secret metadata by slug and mount point. Re-submitting a
+    // machine updates its existing entry and leaves other sources alone.
     QJsonObject entry;
     entry[QStringLiteral("host")]        = host;
     entry[QStringLiteral("hostname")]    = hostname.trimmed();
@@ -226,7 +227,7 @@ bool SourceManager::addSource(const QString& host, const QString& share, const Q
     entry[QStringLiteral("share")]       = share;
     entry[QStringLiteral("mountpoint")]  = mountpoint;
     entry[QStringLiteral("credentials")] = credentialsPathForSlug(slug);
-    entry[QStringLiteral("writable")]    = writable;   // source qualifiable (rw) ou archive (ro)
+    entry[QStringLiteral("writable")]    = writable;   // Writable source or read-only archive
     entry[QStringLiteral("added_at")]    = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
     QJsonArray updated;

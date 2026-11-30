@@ -1,17 +1,17 @@
 {
-  "_comment": "Configuration morfPhoto. Copier en 'morfphoto.json' et adapter. Le service la lit via --config, ou la cherche dans le dossier courant, a cote du binaire, ou dans /etc/morfsystem/morfphoto/.",
+  "_comment": "Immage Accelerator configuration. Copy to `morfphoto.json` and adapt it. The service reads it with --config, or searches the current directory, the binary directory, and /etc/morfsystem/morfphoto/.",
 
   "app_name": "morfPhoto",
 
-  "_comment_port": "8793 : port reserve de morfPhoto dans le bloc de service (8787-8799), enregistre dans 'ports.allocations' de morfTools/ecosystem.json. 'morf doctor' echoue tant que la configuration et le registre divergent.",
+  "_comment_port": "8793: morfPhoto's reserved port in the service block (8787-8799), recorded in `ports.allocations` in morfTools/ecosystem.json. `morf doctor` fails while the configuration and registry differ.",
   "http_port": 8793,
   "bind_address": "0.0.0.0",
 
-  "_comment_api_key": "Cle exigee sur /api/ via l'en-tete 'Authorization: Bearer <cle>'. Vide = pas d'authentification. La variable d'environnement MORFPHOTO_API_KEY a priorite. /healthz, /status et /modules restent ouverts.",
+  "_comment_api_key": "Key required on /api/ through the `Authorization: Bearer <key>` header. Empty means no authentication. The MORFPHOTO_API_KEY environment variable takes precedence. /healthz, /status, and /modules remain open.",
   "api_key": "",
 
   "beacon": {
-    "_comment": "Annonce de presence sur le LAN (protocole morfBeacon, port du parc).",
+    "_comment": "Presence announcement on the LAN (morfBeacon protocol, service network port).",
     "enabled": true,
     "udp_port": 45454,
     "interval_ms": 15000
@@ -19,7 +19,7 @@
 
   "modules": [
     {
-      "_comment": "Module metier : indexation permanente de la phototheque. 'roots' definit les RACINES AUTORISEES (perimetre que morfPhoto a le droit d'explorer) ; PhotoHub ne peut declarer de selection qu'a l'interieur. Pour indexer un CD/DVD ou un disque d'archive, ajouter ici son point de montage (ex. /media/morfredus) puis, dans PhotoHub, declarer la selection comme SUPPORT AMOVIBLE : morfPhoto ne marquera jamais ses photos disparues quand le support est absent (elles restent dans la base et dans morfAnalytics, meme apres ejection et apres un reboot). 'db_path' vide => etat du service (/var/lib/morfsystem/morfphoto/photos.db).",
+      "_comment": "Domain module: continuously indexes the photo library. `roots` defines the ALLOWED ROOTS (the paths morfPhoto may explore); PhotoHub can declare selections only inside them. To index a CD/DVD or archive disk, add its mount point here (e.g. /media/morfredus), then mark its selection as REMOVABLE MEDIA in PhotoHub. morfPhoto will never mark its photos missing while the medium is absent; they remain in the database and morfAnalytics, even after ejection or reboot. An empty `db_path` uses service state (/var/lib/morfsystem/morfphoto/photos.db).",
       "type": "photo",
       "id": "photo-1",
       "db_path": "",
@@ -30,22 +30,22 @@
         "/media/morfredus"
       ],
       "watch": {
-        "_comment": "'interval_ms' : cadence de la reconciliation automatique. DEFAUT 0 = aucune passe planifiee. Avec une cadence positive, 'scan_on_startup' (defaut true) lance aussi une passe au demarrage. Mettre une valeur positive pour reactiver une passe periodique (ex. 86400000 = une fois par jour) ; attention, une passe re-parcourt et 'stat' tout l'arbre des dossiers surveilles plus une sonde par racine, couteux surtout sur un montage reseau. 'availability_timeout_ms' : delai borne des sondes d'accessibilite d'une racine avant de la declarer indisponible (tolerance aux montages distants type SMB/CIFS ou NFS). Au-dela, la racine est jugee injoignable et la passe est interrompue proprement -- sans marquer les fichiers comme disparus -- au lieu de rester figee le temps du timeout du montage (jusqu'a ~180 s en CIFS). Defaut 5000.",
+        "_comment": "`interval_ms`: automatic reconciliation cadence. DEFAULT 0 means no scheduled pass. With a positive cadence, `scan_on_startup` (default true) also starts a pass at startup. Set a positive value to enable periodic passes (e.g. 86400000 for daily); each pass walks and stats the entire watched tree and probes each root, which can be costly, especially on a network mount. `availability_timeout_ms`: maximum time to wait for a root availability probe before declaring it unavailable (for remote mounts such as SMB/CIFS or NFS). If unavailable, the pass is interrupted cleanly without marking files missing, instead of hanging for the mount timeout (up to about 180 seconds on CIFS). Default 5000.",
         "interval_ms": 0,
         "scan_on_startup": true,
         "availability_timeout_ms": 5000,
-        "_comment_realtime": "'realtime' (Linux) : surveille les selections via inotify et lance une passe incrementale quelques secondes apres un changement. Defaut false : aucune activite de fond. 'debounce_ms' : silence attendu avant la passe. Sans effet sur un montage reseau (SMB/NFS). Chaque dossier consomme un watch (sysctl fs.inotify.max_user_watches).",
+        "_comment_realtime": "`realtime` (Linux): watch selections with inotify and start an incremental pass a few seconds after a change. Default false means no background activity. `debounce_ms`: quiet time required before a pass. Has no effect on network mounts (SMB/NFS). Each directory uses one watch (sysctl fs.inotify.max_user_watches).",
         "realtime": false,
         "debounce_ms": 2000
       },
       "exiftool": {
-        "_comment": "ExifTool est un PREREQUIS SYSTEME, non installe par service.py : `sudo apt install libimage-exiftool-perl` (Debian/Ubuntu/Raspberry Pi OS). Sans lui, les fichiers sont indexes mais les metadonnees restent vides ; /api/v1/index/status l'annonce alors dans last_error. 'binary' : nom sur le PATH, ou chemin complet (utile sous Windows). 'stay_open' : garder un process ExifTool ouvert (bien plus rapide sur une grosse phototheque).",
+        "_comment": "ExifTool is a SYSTEM REQUIREMENT and is not installed by service.py: `sudo apt install libimage-exiftool-perl` (Debian/Ubuntu/Raspberry Pi OS). Without it, files are indexed but metadata remains empty; /api/v1/index/status reports the issue in last_error. `binary`: name on PATH or full path (useful on Windows). `stay_open`: keep an ExifTool process open (much faster for a large photo library).",
         "binary": "exiftool",
         "stay_open": true,
         "workers": 1
       },
       "xmp": {
-        "_comment": "'enabled' : reunit EXIF et XMP (sidecars darktable compris) et ouvre GET /api/v1/library. Indexe aussi les formats supplementaires (CRW, SR2, AVIF, JXL...). Defaut false : indexation et API inchangees. A l'activation, la passe suivante relit chaque photo une fois. Les sidecars ne sont jamais modifies.",
+        "_comment": "`enabled`: combine EXIF and XMP (including darktable sidecars) and enables GET /api/v1/library. Also indexes additional formats (CRW, SR2, AVIF, JXL, etc.). Default false leaves indexing and the API unchanged. When enabled, the next pass reads each photo once. Sidecars are never modified.",
         "enabled": false
       }
     }

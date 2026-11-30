@@ -1,20 +1,19 @@
 ---
 name: Question
-about: Posez une question sur l'utilisation, la construction ou la contribution au
-  projet.
+about: Ask about using, building, or contributing to the project
 title: ''
 labels: ''
 assignees: ''
-
 ---
 
-Utilisez ce formulaire si vous avez une question concernant le projet.
+Use this form for questions about the project.
 
-Veuillez inclure :
+Please include:
 
-Quel est votre objectif ?
-Qu'avez-vous déjà essayé ?
-Quelle version utilisez-vous ?
-Votre système d'exploitation ou environnement (le cas échéant)
-Tout message d'erreur, journal ou capture d'écran pouvant être utile.
-Si votre question concerne un bug ou une nouvelle fonctionnalité, veuillez utiliser le modèle de rapport de problème approprié.
+- What are you trying to do?
+- What have you already tried?
+- Which version are you using?
+- Your operating system or environment, if relevant.
+- Any useful error messages, logs, or screenshots.
+
+For a bug or feature request, please use the appropriate issue template.

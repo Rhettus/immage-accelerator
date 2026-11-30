@@ -1,5 +1,5 @@
 {
-  "_comment": "Configuration de l'image Docker. La base vit sur le volume /data (STATE_DIRECTORY), les photos sous /photos en lecture seule. Beacon coupe : une diffusion UDP ne sort pas d'un reseau bridge.",
+  "_comment": "Docker configuration. The database is stored on the /data volume (STATE_DIRECTORY), and /photos is mounted read-only. Beacon is disabled because UDP broadcasts stay within the bridge network.",
   "app_name": "morfPhoto",
   "http_port": 8793,
   "bind_address": "0.0.0.0",
@@ -13,7 +13,7 @@
       "db_path": "",
       "roots": ["/photos"],
       "watch": {
-        "_comment": "Au redemarrage, reutilise l'index existant. La passe quotidienne rattrape les changements faits pendant l'arret.",
+        "_comment": "Reuse the index on restart. The daily scan picks up changes made while the service was stopped.",
         "interval_ms": 86400000,
         "scan_on_startup": false,
         "availability_timeout_ms": 5000,

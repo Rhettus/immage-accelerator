@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Comprehensive tests for morfPhoto docker/clip worker (search, backfill, index)."""
+"""Comprehensive tests for Immage Accelerator CLIP worker (search, backfill, index)."""
 
 import json
 import sqlite3

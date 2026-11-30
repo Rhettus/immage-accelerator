@@ -25,12 +25,12 @@
 namespace morfphoto {
 
 namespace {
-// Horodatage UTC lisible pour la comptabilité d'indexation.
+// Readable UTC timestamp for indexing records.
 QString nowIso() {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 }
 
-// Garde-fou : un fichier .xmp demesure n'est pas un sidecar.
+// Guard: an oversized .xmp file is not treated as a sidecar.
 constexpr qint64 kMaxSidecarBytes = 64 * 1024 * 1024;
 } // namespace
 
@@ -41,7 +41,7 @@ Indexer::Indexer(PhotoRepository* repo, ExifExtractor* extractor, QStringList ro
       m_probeTimeoutMs(probeTimeoutMs) {}
 
 int Indexer::run(IndexMode mode, const QVector<int>& folderIds, const QString& trigger) {
-    // Verrou non bloquant : refuser tout de suite plutôt que d'empiler des passes.
+    // Non-blocking lock: reject immediately instead of queuing passes.
     if (!m_runMutex.tryLock())
         return -1;
 
@@ -51,10 +51,10 @@ int Indexer::run(IndexMode mode, const QVector<int>& folderIds, const QString& t
         m_startedAt = nowIso();
     }
 
-    // Dénominateur initial : dernière passe, si elle a vu des fichiers. Ça donne
-    // un pourcentage dès la première photo, sans re-parcourir l'arbre. Le total
-    // s'ajuste ensuite (il grandit, ou il se recale quand tous les dossiers sont
-    // listés). startRun() viendrait après : latestRun() serait alors CETTE passe vide.
+    // Initial denominator: use the last pass if it saw any files. This gives a
+    // percentage from the first photo without traversing the tree again. The total
+    // adjusts later (it grows or settles when all folders are listed). startRun()
+    // must come after this; otherwise latestRun() would return the new, empty pass.
     bool hadPrev = false;
     const QJsonObject prevRun = m_repo->latestRun(&hadPrev);
     const qint64 estimate = (hadPrev)
@@ -64,8 +64,8 @@ int Indexer::run(IndexMode mode, const QVector<int>& folderIds, const QString& t
     const int runId = m_repo->startRun(indexModeName(mode), trigger, nowIso());
     RunCounts counts;
 
-    // mtimes de contexte connus, chargés une fois : la découverte ne relit un
-    // `.morfphoto.json` que s'il a changé, et sait quelles lignes retirer.
+    // Known context mtimes, loaded once: discovery rereads `.morfphoto.json` only if it
+    // changed, and knows which rows to remove.
     m_ctxMtimes = m_repo->knownContextMtimes();
 
     QVector<FolderRow> folders = m_repo->activeFolders();
@@ -78,11 +78,10 @@ int Indexer::run(IndexMode mode, const QVector<int>& folderIds, const QString& t
         folders = kept;
     }
 
-    // Racines constatées indisponibles pendant CETTE passe : une fois une racine KO,
-    // ses autres sélections sont sautées sans re-sonder (ne pas s'acharner sur une
-    // source muette : un timeout par racine, pas un par dossier).
-    // Pas de parcours de comptage : l'EXIF (ou le touch) commence avec le premier
-    // dossier. Un walk à vide doublerait l'I/O disque/SMB pour un pourcentage.
+    // Roots found unavailable during THIS pass: once a root fails, skip its other
+    // selections without probing again (one timeout per root, not per folder).
+    // No counting traversal: EXIF extraction (or touch) starts with the first folder.
+    // An empty walk would double disk/SMB I/O just to calculate a percentage.
     initProgress(folders.size(), (estimate > 0) ? estimate : -1);
 
     QSet<QString> unavailableRoots;
@@ -94,16 +93,16 @@ int Indexer::run(IndexMode mode, const QVector<int>& folderIds, const QString& t
             break;
         }
         m_pCurrentFolder = folder.path;
-        reportProgress(counts.seen);            // dossier entamé
+        reportProgress(counts.seen);            // folder started
         if (reconcileFolder(folder, mode, runId, counts, unavailableRoots))
             interrupted = true;
         ++m_pFoldersDone;
         if (m_pFoldersDone >= m_pFoldersTotal) {
-            // Tous les dossiers ont été listés (ou sautés) : le total ne bougera plus.
+            // All folders have been listed or skipped: the total will no longer change.
             m_pFilesTotal = m_pFilesDiscovered;
             m_pFilesTotalFinal = true;
         }
-        reportProgress(counts.seen);            // dossier terminé
+        reportProgress(counts.seen);            // folder completed
     }
 
     finishPass(runId, interrupted, counts);
@@ -198,8 +197,8 @@ void Indexer::initProgress(int foldersTotal, qint64 initialFilesTotal) {
 }
 
 void Indexer::finishPass(int runId, bool interrupted, const RunCounts& counts) {
-    // Une passe qui a perdu au moins une source n'est PAS une passe normale : le
-    // dire pour que /status distingue « terminée » de « interrompue ».
+    // A pass that lost at least one source is NOT a normal pass. Report this so /status
+    // can distinguish a completed pass from an interrupted one.
     const QString finalState = interrupted ? QStringLiteral("interrupted")
                                            : QStringLiteral("done");
     m_repo->finishRun(runId, finalState, counts, nowIso());
@@ -224,10 +223,10 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
     const QString cleanFolderPath = QDir::cleanPath(folder.path);
     const QString cleanScopePath  = QDir::cleanPath(scopePath);
 
-    // Garde-fou : la sélection doit rester sous sa propre racine autorisée.
+    // Guard: the selection must remain under its own allowed root.
     if (!isWithinRoots(folder.path, {folder.rootPath})) {
         m_repo->logError(runId, folder.path, QStringLiteral("scan"),
-                         QStringLiteral("selection hors de sa racine autorisee, ignoree"),
+                         QStringLiteral("selection is outside its allowed root and was ignored"),
                          nowIso());
         ++counts.errors;
         return false;
@@ -238,27 +237,27 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
         if (!lexicalOk || (QFileInfo::exists(cleanScopePath)
                            && !isWithinRoots(cleanScopePath, {folder.rootPath}))) {
             m_repo->logError(runId, cleanScopePath, QStringLiteral("scan"),
-                             QStringLiteral("portee hors de sa racine autorisee, ignoree"),
+                             QStringLiteral("scope is outside its allowed root and was ignored"),
                              nowIso());
             ++counts.errors;
             return false;
         }
     }
 
-    // Racine déjà déclarée indisponible plus tôt dans la passe : sauter tout de
-    // suite, sans nouvelle sonde (ne pas re-solliciter une source muette).
+    // This root was already declared unavailable earlier in the pass: skip it
+    // immediately without probing again.
     if (unavailableRoots.contains(folder.rootPath)) {
         ++counts.unavailable;
         return true;
     }
 
-    // Sonde AVANT le scan : une racine réseau valide au dernier passage a pu
-    // disparaître entre-temps. Indisponible => on ne touche à RIEN (surtout pas de
-    // markMissing : une source absente n'est pas une suppression de fichiers).
+    // Probe BEFORE scanning: a network root that was valid on the previous pass may
+    // have disappeared since. If unavailable, change NOTHING (especially do not call
+    // markMissing: an absent source does not mean its files were deleted).
     if (!probeAccessible(folder.rootPath, m_probeTimeoutMs)) {
         unavailableRoots.insert(folder.rootPath);
         m_repo->logError(runId, folder.rootPath, QStringLiteral("availability"),
-                         QStringLiteral("racine indisponible au demarrage du scan "
+                         QStringLiteral("root unavailable when scan started "
                                         "(source injoignable), selection ignoree"),
                          nowIso());
         ++counts.unavailable;
@@ -274,12 +273,12 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
                : m_repo->libraryFingerprintsInScope(folder.id, cleanScopePath, scopeRecursive))
         : QHash<int, QString>();
     QSet<QString> seen;
-    QSet<QString> dirs;   // répertoires distincts vus, pour la découverte de contexte
+    QSet<QString> dirs;   // distinct directories seen, for context discovery
 
-    // Scan interruptible : la closure re-sonde la racine périodiquement. Si la
-    // source meurt en plein parcours, le scan s'arrête et signale l'incomplétude.
-    // Si une sous-portée n'existe plus sur disque alors que la racine répond, le
-    // sous-répertoire a été supprimé ou déplacé hors portée : scan vide complet.
+    // Interruptible scan: the closure periodically probes the root. If the source
+    // disappears during traversal, scanning stops and reports an incomplete result.
+    // If a sub-scope no longer exists while the root is reachable, the subdirectory
+    // was deleted or moved outside the scope; this is a complete empty scan.
     ScanResult scan;
     if (!isFullFolder && !QFileInfo(cleanScopePath).exists()) {
         scan.completed = true;
@@ -301,9 +300,8 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
     if (isCancelled())
         return true;
 
-    // Défense en profondeur : filtrer une seule fois hors des racines globales.
-    // Cache canonique par répertoire pour les fichiers réguliers ; les liens
-    // symboliques sont vérifiés individuellement.
+    // Defense in depth: filter paths outside global roots once. Cache canonical paths
+    // by directory for regular files; check symbolic links individually.
     QVector<const FileInfo*> allowedFiles;
     allowedFiles.reserve(scan.files.size());
     QHash<QString, bool> dirAllowed;
@@ -324,8 +322,8 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
             allowedFiles.push_back(&info);
     }
 
-    // Total « connu pour l'instant » = fichiers déjà listés. Ça grandit dossier
-    // après dossier ; le pourcentage se recalcule sans second parcours.
+    // Total “known so far” means files already listed. It grows folder by folder; the
+    // percentage is recalculated without a second traversal.
     m_pFilesDiscovered += allowedFiles.size();
     if (m_pFilesTotal < 0 || m_pFilesDiscovered > m_pFilesTotal)
         m_pFilesTotal = m_pFilesDiscovered;
@@ -379,11 +377,11 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
                 if (m_library) {
                     const auto fp = fingerprints.constFind(it->id);
                     if (fp == fingerprints.constEnd() || fp->isEmpty()) {
-                        // Activation de la bibliothèque ou migration des métadonnées d'origine.
+                        // Library activation or migration of original metadata.
                         item.action = ChunkAction::Update;
                         item.needsExif = true;
                     } else if (*fp != info.sidecarFingerprint) {
-                        // Seul le sidecar a change : inutile de relire l'image.
+                        // Only the sidecar changed: no need to read the image again.
                         item.action = ChunkAction::SidecarOnly;
                     }
                 }
@@ -396,8 +394,8 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
             chunk.push_back(std::move(item));
         }
 
-        // Extraire l'EXIF AVANT d'ouvrir la transaction SQLite (jamais de verrou
-        // d'ecriture tenu pendant qu'ExifTool tourne).
+        // Extract EXIF BEFORE opening the SQLite transaction (never hold a write lock
+        // while ExifTool is running).
         QHash<QString, QPair<ExifData, QString>> exifBatch;
         if (m_extractor && m_exifWorkers > 1 && !batchPaths.isEmpty())
             exifBatch = m_extractor->extractBatch(batchPaths, m_exifWorkers);
@@ -440,8 +438,8 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
                 touchedIds.push_back(item.knownId);
             }
 
-            // Un gros dossier ne doit pas figer la barre : rafraîchir assez souvent
-            // pour qu'un corpus déséquilibré (10 / 5000 / 20) avance au fichier.
+            // A large folder must not freeze the progress bar: refresh often enough for an
+            // unbalanced corpus (10 / 5000 / 20) to advance file by file.
             if (counts.seen % 25 == 0)
                 reportProgress(counts.seen);
         }
@@ -453,7 +451,7 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
                 const FileInfo& info = *item.info;
                 if (item.action == ChunkAction::Insert || item.action == ChunkAction::Update) {
                     if (m_extractor && !item.exifOk) {
-                        // Une erreur d'extraction est journalisée et la passe continue.
+                        // Log extraction errors and continue the pass.
                         m_repo->logError(runId, info.path, QStringLiteral("exif"),
                                          item.exifError, ts);
                         ++counts.errors;
@@ -486,14 +484,14 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
 
     if (isCancelled())
         return true;
-    // Point crucial : le verdict de disparition n'est FIABLE que si la racine a été
-    // parcourue entièrement ET qu'elle répond toujours à la fin. Un scan incomplet
-    // (source perdue en cours) ne sert jamais de référence : les fichiers déjà vus
-    // restent acquis, aucun n'est marqué disparu, la passe est interrompue.
+    // Critical: a missing-file verdict is RELIABLE only if the root was fully scanned
+    // AND is still reachable at the end. An incomplete scan (source lost midway) is
+    // never a reference point: keep files already seen, mark none missing, and
+    // interrupt the pass.
     if (!scan.completed || !probeAccessible(folder.rootPath, m_probeTimeoutMs)) {
         unavailableRoots.insert(folder.rootPath);
         m_repo->logError(runId, folder.rootPath, QStringLiteral("availability"),
-                         QStringLiteral("racine devenue indisponible pendant le scan : "
+                         QStringLiteral("root became unavailable during scan: "
                                         "reconciliation partielle, aucun fichier marque "
                                         "disparu"),
                          nowIso());
@@ -501,9 +499,9 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
         return true;
     }
 
-    // Ici seulement : disque présent ET scan complet. Rafraîchir le CONTEXTE des
-    // répertoires vus est alors sûr (on ne supprimera pas un contexte parce qu'une
-    // source était momentanément muette). Vaut aussi pour un support amovible présent.
+    // Only here is the disk present AND the scan complete. It is now safe to refresh
+    // context for directories seen (a temporarily unresponsive source will not cause
+    // context to be removed). This also applies when removable media is present.
     dirs.insert(cleanScopePath);
     for (auto it = m_ctxMtimes.constBegin(); it != m_ctxMtimes.constEnd(); ++it) {
         const QString& dir = it.key();
@@ -512,16 +510,15 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
     }
     refreshContexts(dirs, runId, counts);
 
-    // Support amovible (CD/DVD, disque d'archive) : l'absence est NORMALE. Même un
-    // scan mené jusqu'au bout ne vaut jamais suppression ici - un disque éjecté (ou
-    // remplacé par un autre) monté sur un point resté présent mais vide renverrait
-    // sinon « 0 fichier vu » et ferait marquer disparue toute l'archive, qui
-    // sortirait alors de morfAnalytics. On ne marque donc JAMAIS disparu un fichier
-    // d'un dossier amovible : ses photos restent acquises, support présent ou non
-    // (seul un retrait volontaire les sort de l'analyse). Les neufs/modifiés ont déjà
-    // été pris en compte plus haut quand le support est là.
+    // Removable media (CD/DVD, archive disk): absence is NORMAL. Even a complete scan
+    // cannot imply deletion here. An ejected disk (or a different disk) mounted at a
+    // still-present but empty mount point would otherwise report “0 files seen” and
+    // mark the entire archive missing, removing it from morfAnalytics. NEVER mark a
+    // file in a removable folder missing: keep its photos indexed whether the medium
+    // is present or not. Only an explicit exclusion removes them from analysis. New
+    // and modified files were already handled above while the medium was present.
     if (!folder.removable) {
-        // Disparus : connus, non revus, encore marqués présents. Sûr ici : scan complet.
+        // Missing files: known, not seen, and still marked present. Safe here because the scan completed.
         QVector<int> missingIds;
         for (auto it = known.constBegin(); it != known.constEnd(); ++it)
             if (!seen.contains(it.key()) && it->state != QLatin1String("missing"))
@@ -543,7 +540,7 @@ void Indexer::applyLibrary(int fileId, const FileInfo& info, const ExifData* kno
     const ExifData& base = knownExif ? *knownExif : (loadedBase = m_repo->libraryBase(fileId));
     QVector<LibraryVersion> versions;
     for (const SidecarRef& ref : info.sidecars) {
-        // `photo_01` et `photo_001` designent la meme version : garder la premiere.
+        // `photo_01` and `photo_001` designate the same version; keep the first.
         if (!versions.isEmpty() && versions.last().version == ref.version)
             continue;
         SidecarData data;
@@ -553,7 +550,7 @@ void Indexer::applyLibrary(int fileId, const FileInfo& info, const ExifData* kno
         if (data.ok) {
             versions << mergeVersion(ref.version, ref.path, &data, base);
         } else {
-            // Un sidecar illisible ne bloque jamais la passe, mais son etat reste inconnu.
+            // An unreadable sidecar never blocks the pass, but its state remains unknown.
             m_repo->logError(runId, ref.path, QStringLiteral("xmp"),
                              QStringLiteral("sidecar illisible"), nowIso());
             ++counts.errors;
@@ -581,8 +578,8 @@ void Indexer::refreshContexts(const QSet<QString>& directories, int runId, RunCo
         const QFileInfo fi(path);
 
         if (!fi.exists()) {
-            // `.morfphoto.json` retiré depuis la dernière fois : effacer la projection.
-            // (S'il n'a jamais existé, il n'y a pas de ligne : rien à faire.)
+            // `.morfphoto.json` was removed since the last pass: remove its projection.
+            // If it never existed, there is no row to remove.
             if (m_ctxMtimes.contains(dir)) {
                 ensureTx();
                 m_repo->deleteContextRow(dir);
@@ -593,13 +590,13 @@ void Indexer::refreshContexts(const QSet<QString>& directories, int runId, RunCo
 
         const qint64 mtime = fi.lastModified().toSecsSinceEpoch();
         if (m_ctxMtimes.value(dir, -1) == mtime)
-            continue;   // inchangé depuis la dernière lecture : idempotent
+            continue;   // unchanged since last read: idempotent
 
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly)) {
             ensureTx();
             m_repo->logError(runId, path, QStringLiteral("context"),
-                             QStringLiteral("lecture impossible: %1").arg(f.errorString()),
+                             QStringLiteral("read failed: %1").arg(f.errorString()),
                              nowIso());
             ++counts.errors;
             continue;
@@ -614,8 +611,8 @@ void Indexer::refreshContexts(const QSet<QString>& directories, int runId, RunCo
         m_repo->upsertContext(fc);
         m_ctxMtimes[dir] = mtime;
 
-        // Diagnostics : un JSON invalide ou un avertissement est journalisé sans jamais
-        // interrompre la passe (un défaut sémantique ne casse pas l'analyse technique).
+        // Diagnostics: log invalid JSON and warnings without interrupting the pass (a
+        // semantic issue does not prevent technical indexing).
         if (fc.status == QLatin1String("invalid")) {
             m_repo->logError(runId, path, QStringLiteral("context"),
                              fc.error.toString(), nowIso());

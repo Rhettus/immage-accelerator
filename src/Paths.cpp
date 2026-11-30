@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -12,11 +12,9 @@
 namespace morfphoto {
 
 QString Paths::stateDir(const QString& serviceName) {
-    // 1. Sous systemd, StateDirectory=morfsystem/<service> cree le dossier avec
-    // le bon proprietaire (le User= de l'unite) et le bon mode, puis l'expose
-    // via $STATE_DIRECTORY. On l'utilise tel quel : aucun probleme de droits a
-    // rattraper. La variable peut lister plusieurs chemins (separes par ':'), le
-    // premier est la racine principale.
+    // Under systemd, StateDirectory=morfsystem/<service> creates the directory
+    // with the unit's configured owner and mode and exposes it via STATE_DIRECTORY.
+    // A colon-separated list is allowed. Use the first path as the main state root.
     const QByteArray env = qgetenv("STATE_DIRECTORY");
     if (!env.isEmpty()) {
         const QString first = QString::fromLocal8Bit(env).split(QLatin1Char(':')).first();
@@ -26,9 +24,8 @@ QString Paths::stateDir(const QString& serviceName) {
         }
     }
 
-    // 2. Repli hors systemd (execution manuelle, Windows) : emplacement conforme
-    // a l'OS. On cree le dossier ; a la difference de /etc il DOIT etre accessible
-    // en ecriture au user courant.
+    // Outside systemd, use the platform's state directory. Create it as needed
+    // and ensure the current user can write to it.
 #if defined(Q_OS_WIN)
     const QString base = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"));
     const QString dir  = QDir(base).filePath(QStringLiteral("morfsystem/") + serviceName + QStringLiteral("/state"));

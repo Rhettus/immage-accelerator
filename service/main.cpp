@@ -1,11 +1,11 @@
 /*
- * morfPhoto - demon de service
+ * Immage Accelerator - service daemon
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  *
- * Charge une configuration JSON, demarre les modules, ouvre l'API HTTP et
- * annonce sa presence sur le LAN (morfBeacon). Le comportement propre
- * au service vit dans les modules (voir IModule).
+ * Loads JSON configuration, starts modules, opens the HTTP API, and announces
+ * itself on the LAN through morfBeacon. Service-specific behavior belongs in
+ * modules (see IModule).
  */
 
 #include <QCoreApplication>
@@ -27,15 +27,15 @@ using morfphoto::ServiceConfig;
 
 namespace {
 
-// Nom court du service (dossiers /etc, /var/lib, unite systemd).
+// Short service identifier used in /etc, /var/lib, and the systemd unit.
 const QString kServiceName = QStringLiteral("morfphoto");
 
 QTextStream& out() { static QTextStream s(stdout); return s; }
 QTextStream& err() { static QTextStream s(stderr); return s; }
 
-// Fusion recursive : les cles de `overlay` ecrasent celles de `base`. Deux objets
-// se fusionnent en profondeur ; toute autre valeur (tableau, scalaire) remplace.
-// Sert a superposer les surcharges editables (etat) sur la config admin (/etc).
+// Merge recursively: keys in `overlay` replace keys in `base`. Objects are merged
+// deeply; any other value (array or scalar) replaces the base value. This layers
+// editable state overrides over the administrator configuration in /etc.
 void mergeInto(QJsonObject& base, const QJsonObject& overlay) {
     for (auto it = overlay.constBegin(); it != overlay.constEnd(); ++it) {
         const QJsonValue bv = base.value(it.key());
@@ -57,7 +57,7 @@ QString findDefaultConfig() {
         QDir(exeDir).filePath("config/morfphoto.json"),
 #ifdef Q_OS_UNIX
         QStringLiteral("/etc/morfsystem/morfphoto/morfphoto.json"),
-        QStringLiteral("/etc/morfphoto/morfphoto.json"),   // ancien emplacement (avant le regroupement sous /etc/morfsystem)
+        QStringLiteral("/etc/morfphoto/morfphoto.json"),   // legacy location before configuration moved under /etc/morfsystem
 #endif
     };
     for (const QString& c : candidates)
@@ -66,8 +66,8 @@ QString findDefaultConfig() {
     return {};
 }
 
-// Config de repli : le module 'photo' sans parametre (aucune racine, base dans le
-// dossier d'etat), pour que le service demarre et reponde a /status sans config.
+// Fallback configuration: the `photo` module with no parameters (no roots, database
+// under the state directory), so the service can start and answer /status without a config.
 ServiceConfig fallbackConfig() {
     ServiceConfig c;
     morfphoto::ModuleDef ex;
@@ -77,19 +77,19 @@ ServiceConfig fallbackConfig() {
     return c;
 }
 
-// Lit un fichier JSON en objet. `required` distingue une absence tolérée (les
-// surcharges, optionnelles) d'une erreur dure (la config admin demandée).
+// Read a JSON file as an object. `required` distinguishes an allowed missing file
+// (optional overrides) from a hard error (the requested admin configuration).
 bool readJsonObject(const QString& path, bool required, QJsonObject* out, QString* error) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         if (!required) { *out = QJsonObject(); return true; }
-        *error = QStringLiteral("impossible d'ouvrir %1 : %2").arg(path, f.errorString());
+        *error = QStringLiteral("cannot open %1: %2").arg(path, f.errorString());
         return false;
     }
     QJsonParseError pe{};
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
     if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
-        *error = QStringLiteral("JSON invalide dans %1 : %2").arg(path, pe.errorString());
+        *error = QStringLiteral("invalid JSON in %1: %2").arg(path, pe.errorString());
         return false;
     }
     *out = doc.object();
@@ -100,21 +100,21 @@ bool readJsonObject(const QString& path, bool required, QJsonObject* out, QStrin
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("morfPhoto"));
+    QCoreApplication::setApplicationName(QStringLiteral("Immage Accelerator"));
     QCoreApplication::setApplicationVersion(morfphoto::version());
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        QStringLiteral("morfPhoto - indexation permanente d'une phototheque locale "
-                       "(API HTTP + annonce LAN morfBeacon)."));
+        QStringLiteral("Immage Accelerator - persistent local photo-library indexing "
+                       "(HTTP API + morfBeacon LAN announcement)."));
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption configOpt({"c", "config"},
-        QStringLiteral("Fichier de configuration JSON."), QStringLiteral("chemin"));
+        QStringLiteral("JSON configuration file."), QStringLiteral("path"));
     QCommandLineOption listOpt("list-types",
-        QStringLiteral("Liste les types de modules disponibles puis quitte."));
+        QStringLiteral("List available module types and exit."));
     QCommandLineOption loopbackOpt("loopback-http-port",
-        QStringLiteral("Ecouter uniquement sur 127.0.0.1 au port indique."),
+        QStringLiteral("Listen only on 127.0.0.1 at the specified port."),
         QStringLiteral("port"));
     parser.addOption(loopbackOpt);
     parser.addOption(configOpt);
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     parser.process(app);
 
     if (parser.isSet(listOpt)) {
-        out() << "Types de modules disponibles : "
+        out() << "Available module types: "
               << morfphoto::ModuleFactory::knownTypes().join(", ") << '\n';
         return 0;
     }
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
         return 3;
     }
 
-    out() << "morfPhoto v" << morfphoto::version() << " demarre : "
+    out() << "Immage Accelerator v" << morfphoto::version() << " started: "
           << service.moduleCount() << " module(s), API http://"
           << config.bindAddress << ':' << service.httpPort()
           << "/  (GET /status /healthz ; GET /api/v1/photos ; POST /api/v1/index)\n";

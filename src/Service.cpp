@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -24,8 +24,8 @@ Service::Service(ServiceConfig config, QObject* parent)
       m_registry(new ModuleRegistry(this)),
       m_http(nullptr) {
 
-    // Construit les modules declares. Une erreur sur l'un (type inconnu,
-    // parametre manquant) n'empeche pas les autres : on la note.
+    // Build the configured modules. Log errors such as unknown types or missing
+    // parameters and continue initializing the remaining modules.
     for (const ModuleDef& def : m_config.modules) {
         QString error;
         IModule* m = ModuleFactory::create(def, &error);
@@ -50,8 +50,8 @@ bool Service::start() {
         pc.appName             = m_config.appName;
         pc.version             = morfphoto::version();
         pc.instanceId          = m_config.instanceId;
-        // Capacite STABLE annoncee dans le heartbeat : les consommateurs (PhotoHub,
-        // morfAnalytics) cherchent 'photo_index', jamais le nom du service.
+        // Clients such as PhotoHub and morfAnalytics discover the service through
+        // the stable photo_index capability in its heartbeat.
         pc.capabilities        = { QStringLiteral("photo_index") };
         pc.udpPort             = m_config.beaconUdpPort;
         pc.broadcastIntervalMs = m_config.beaconIntervalMs;

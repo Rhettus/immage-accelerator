@@ -17,12 +17,13 @@
 namespace morfphoto {
 namespace ContextFile {
 
-// Version de format que morfPhoto ÉCRIT et connaît pleinement. Un `schema` supérieur
-// est lu au mieux (signalé future_schema), un `schema` absent rend le fichier invalide.
+// Format version that morfPhoto WRITES and fully understands. A higher `schema` is
+// read on a best-effort basis (reported as future_schema); a missing `schema` makes
+// the file invalid.
 namespace {
 constexpr int kCurrentSchema = 2;
 
-// Lit une chaîne optionnelle : QVariant vide si absente ou vide (=> NULL en base).
+// Read an optional string: empty QVariant when absent or empty (=> NULL in the database).
 QVariant optString(const QJsonObject& o, const QString& key) {
     if (!o.contains(key))
         return {};
@@ -34,14 +35,14 @@ QVariant optString(const QJsonObject& o, const QString& key) {
 QString fileName() { return QStringLiteral(".morfphoto.json"); }
 
 QStringList knownContexts() {
-    // Ordre du contrat morfphoto-context/2 (7 valeurs).
+    // Order defined by the morfphoto-context/2 contract (7 values).
     return {QStringLiteral("LIBRE"), QStringLiteral("DECOUVERTE"), QStringLiteral("EVENEMENT"),
             QStringLiteral("SPECTACLE"), QStringLiteral("MISSION"), QStringLiteral("SPECIALISEE"),
             QStringLiteral("INCONNU")};
 }
 
 QStringList knownSubjects() {
-    // Ordre du contrat morfphoto-context/2 (6 valeurs).
+    // Order defined by the morfphoto-context/2 contract (6 values).
     return {QStringLiteral("GENERAL"), QStringLiteral("PERSONNES"), QStringLiteral("ANIMAUX"),
             QStringLiteral("PAYSAGE"), QStringLiteral("ARCHITECTURE"), QStringLiteral("DETAIL")};
 }
@@ -57,28 +58,28 @@ FolderContext parse(const QByteArray& bytes) {
     if (perr.error != QJsonParseError::NoError || !doc.isObject()) {
         fc.status = QStringLiteral("invalid");
         fc.error  = perr.error != QJsonParseError::NoError
-            ? QStringLiteral("json illisible: %1").arg(perr.errorString())
-            : QStringLiteral("json: objet attendu a la racine");
+            ? QStringLiteral("unreadable JSON: %1").arg(perr.errorString())
+            : QStringLiteral("JSON: expected an object at the root");
         return fc;
     }
     const QJsonObject o = doc.object();
 
-    // schema : obligatoire. Absent ou non entier => invalide (on ne devine pas la version).
+    // schema: required. Missing or non-integer => invalid (do not guess the version).
     if (!o.contains(QStringLiteral("schema")) || !o.value(QStringLiteral("schema")).isDouble()) {
         fc.status = QStringLiteral("invalid");
-        fc.error  = QStringLiteral("champ `schema` manquant ou non entier");
+        fc.error  = QStringLiteral("missing or non-integer `schema` field");
         return fc;
     }
     fc.schema = o.value(QStringLiteral("schema")).toInt();
     if (fc.schema > kCurrentSchema)
-        fc.warnings << QStringLiteral("future_schema");   // lu au mieux, jamais bloquant
+        fc.warnings << QStringLiteral("future_schema");   // read on a best-effort basis; never blocks indexing
 
-    // context : obligatoire pour un fichier présent. Valeur normalisée (trim + majuscule) ;
-    // si hors vocabulaire, CONSERVÉE telle quelle et signalée (jamais convertie).
+    // context: required for a present file. The value is normalized (trim + uppercase);
+    // if it is outside the vocabulary, it is PRESERVED as-is and reported (never converted).
     const QString ctxRaw = o.value(QStringLiteral("context")).toString().trimmed();
     if (ctxRaw.isEmpty()) {
         fc.status = QStringLiteral("invalid");
-        fc.error  = QStringLiteral("champ `context` manquant (obligatoire)");
+        fc.error  = QStringLiteral("missing `context` field (required)");
         return fc;
     }
     const QString ctx = ctxRaw.toUpper();
@@ -86,15 +87,15 @@ FolderContext parse(const QByteArray& bytes) {
     if (!isKnownContext(ctx))
         fc.warnings << QStringLiteral("context_unknown");
 
-    // subject : obligatoire dès schema >= 2 (deux dimensions fondamentales du contexte).
+    // subject: required for schema >= 2 (the two fundamental context dimensions).
     const QString subjRaw = o.value(QStringLiteral("subject")).toString().trimmed();
     if (subjRaw.isEmpty()) {
         if (fc.schema >= 2) {
             fc.status = QStringLiteral("invalid");
-            fc.error  = QStringLiteral("champ `subject` manquant (obligatoire en schema 2)");
+            fc.error  = QStringLiteral("missing `subject` field (required in schema 2)");
             return fc;
         }
-        // Tolérance d'un éventuel format antérieur : subject laissé nul, signalé.
+        // Tolerate a possible earlier format: leave subject null and report it.
         fc.warnings << QStringLiteral("subject_missing");
     } else {
         const QString subj = subjRaw.toUpper();
@@ -132,18 +133,18 @@ QByteArray serialize(const QString& context, const QString& subject,
 
 bool write(const QString& directory, const QByteArray& bytes, QString* error) {
     const QString path = QDir(directory).filePath(fileName());
-    QSaveFile f(path);                 // écriture atomique : temporaire + rename
+    QSaveFile f(path);                 // atomic write: temporary file + rename
     if (!f.open(QIODevice::WriteOnly)) {
-        if (error) *error = QStringLiteral("ouverture impossible: %1").arg(f.errorString());
+        if (error) *error = QStringLiteral("cannot open: %1").arg(f.errorString());
         return false;
     }
     if (f.write(bytes) != bytes.size()) {
-        if (error) *error = QStringLiteral("ecriture partielle: %1").arg(f.errorString());
+        if (error) *error = QStringLiteral("partial write: %1").arg(f.errorString());
         f.cancelWriting();
         return false;
     }
     if (!f.commit()) {
-        if (error) *error = QStringLiteral("validation impossible: %1").arg(f.errorString());
+        if (error) *error = QStringLiteral("validation failed: %1").arg(f.errorString());
         return false;
     }
     return true;
@@ -153,9 +154,9 @@ bool remove(const QString& directory, QString* error) {
     const QString path = QDir(directory).filePath(fileName());
     QFileInfo fi(path);
     if (!fi.exists())
-        return true;                   // déjà absent : idempotent
+        return true;                   // already absent: idempotent
     if (!QFile::remove(path)) {
-        if (error) *error = QStringLiteral("suppression impossible: %1").arg(path);
+        if (error) *error = QStringLiteral("cannot remove: %1").arg(path);
         return false;
     }
     return true;

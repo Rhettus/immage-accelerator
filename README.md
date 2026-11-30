@@ -1,23 +1,20 @@
-# morfPhoto
+# Immage Accelerator
 
-*Read in another language: **English** (this document) · [Français](README.fr.md).*
-
-[![Version](https://img.shields.io/badge/version-0.15.5-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.16.0-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
 ![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)
 
-**morfPhoto keeps a local database that continuously mirrors the real state of the
-watched photo folders.** It is the single source of truth for photo metadata in the
-morfSystem ecosystem.
+**Immage Accelerator is the local photo-library indexing service used by Immage.** It builds a searchable metadata index and exposes it through a stable HTTP API.
+
+This repository is the standalone server project: [Rhettus/immage-accelerator](https://github.com/Rhettus/immage-accelerator). It continues the work of [morfPhoto](https://github.com/morfredus/morfphoto); internal service names, configuration keys, routes, and storage identifiers retain their legacy `morfphoto` names for compatibility.
 
 It is a **permanent service**: as long as it runs it owns the photo metadata and
 serves it over HTTP. It reconciles the configured folders - detecting new, modified
 and missing files and extracting their metadata with ExifTool - **on demand by
 default**, or on a periodic schedule when `watch.interval_ms` sets one. The database
-is not an export of the folders: it is their representation. morfPhoto produces **no
-business analysis** - grouping, deduplication and interpretation belong to a separate
+is not an export of the folders: it is their representation. Immage Accelerator produces **no business analysis**: grouping, deduplication and interpretation belong to a separate
 layer (morfAnalytics).
 
 ## What it does
@@ -48,7 +45,7 @@ layer (morfAnalytics).
 - **Separates analysis from preservation**: a selection can be taken out of analytics
   (`analytics_excluded`) without erasing its data - reversible at any time.
 - **Tolerates a disappearing remote source**: a root may be a network mount
-  (SMB/CIFS, NFS...) that becomes unreachable mid-pass. morfPhoto does not mistake an
+  (SMB/CIFS, NFS...) that becomes unreachable mid-pass. Immage Accelerator does not mistake an
   absent source for deletion: a file is only marked missing when its root was scanned
   to completion reliably. Otherwise the pass is cleanly interrupted
   (`last_run.state = interrupted`), already-indexed files stay, and a later pass
@@ -151,7 +148,7 @@ green 4, blue 8, purple 16), `unlabeled`, `taken_from`, `taken_to`, `folder_path
 repeatable `kind`, `camera`, `body`, `lens`, `keyword`, `iso`, `aperture`, `focal`, `shutter`. All conditions must
 match the same version, and `matched_versions` lists the ones that did.
 
-Library responses include `first_seen_at`, the date morfPhoto first indexed the file, plus
+Library responses include `first_seen_at`, the date Immage Accelerator first indexed the file, plus
 `original_width` and `original_height` in source pixels when available. Each version includes nullable
 `publisher` and `notes` from its XMP metadata. Existing entries receive these fields as their originals
 and sidecars are scanned again.
@@ -201,7 +198,7 @@ curl http://127.0.0.1:8793/api/v1/photos/summary
 ## Near-real-time updates (Linux)
 
 Set `watch.realtime` to `true` in the module configuration to update the database within seconds of a photo
-being added, changed, renamed or removed. morfPhoto watches the selections with inotify and runs its normal
+being added, changed, renamed or removed. Immage Accelerator watches the selections with inotify and runs its normal
 incremental pass on the affected selection, after `watch.debounce_ms` of quiet (default `2000`). It is off by
 default. `GET /api/v1/index/status` reports the state under `watch.realtime`.
 
@@ -238,8 +235,8 @@ your settings.)
 
 ## Run with Docker
 
-A ready-made image with every dependency included is available for `linux/amd64` and `linux/arm64`. See the
-[Docker deployment guide](docs/en/DOCKER.md). Enable HTTPS on the
+The published image is `ghcr.io/rhettus/immage-accelerator:0.16.0` for `linux/amd64` and `linux/arm64`. See the
+[Docker deployment guide](docs/en/DOCKER.md) for a fresh install, migration from morfPhoto, and rollback instructions. Enable HTTPS on the
 published port with the optional [TLS override](docs/en/DOCKER.md#optional-https).
 
 ## License
@@ -269,7 +266,7 @@ response for progress. Authenticated clients can query originals with
 `POST /api/v1/search/semantic`, passing `text`, `folder_path`, and optionally
 `recursive`, `filters`, `size`, and the previous response's `next` cursor.
 
-Grid thumbnails fit within 400 × 400 pixels. morfPhoto prefers a larger
+Grid thumbnails fit within 400 × 400 pixels. Immage Accelerator prefers a larger
 embedded camera preview when the small thumbnail cannot fill that size, keeps
 the aspect ratio, and never enlarges smaller previews. After an upgrade,
 background warming revisits indexed photos and gradually replaces their older
@@ -277,5 +274,5 @@ thumbnail files within the existing cache budget.
 
 The `thumbnails.cached` index-status counter reports JPEG files currently on
 thumbnail-cache storage, including files written before the last container
-restart. morfPhoto refreshes the count in the background about every 30 seconds
+restart. Immage Accelerator refreshes the count in the background about every 30 seconds
 while thumbnail warming is available.

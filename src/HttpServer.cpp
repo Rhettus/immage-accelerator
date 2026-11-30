@@ -60,7 +60,7 @@ int contentLength(const QByteArray& headerBlock) {
     return 0;
 }
 
-// Libellé HTTP pour les codes que l'API photo peut renvoyer (au-delà de 200/404).
+// HTTP reason phrases for statuses that the photo API can return (in addition to 200/404).
 QByteArray reasonFor(int code) {
     switch (code) {
         case 200: return "OK";
@@ -131,7 +131,7 @@ HttpServer::HttpServer(ServiceConfig config, ModuleRegistry* registry, QObject* 
       m_proxyManager(new QNetworkAccessManager(this)) {
     connect(m_server, &QTcpServer::newConnection, this, &HttpServer::onNewConnection);
     m_proxyManager->setProxy(QNetworkProxy::NoProxy);
-    // L'environnement prime : un secret de conteneur n'a pas a vivre dans un fichier.
+    // Environment takes precedence: a container secret should not have to live in a file.
     m_apiReadPool.setMaxThreadCount(qBound(2, QThread::idealThreadCount(), 4));
     m_thumbnailPool.setMaxThreadCount(qBound(4, QThread::idealThreadCount(), 8));
     m_cachedThumbnailPool.setMaxThreadCount(8);
@@ -244,7 +244,7 @@ void HttpServer::onSocketReadyRead(QTcpSocket* sock) {
         sock->setProperty("httpLogStartMs", m_uptime.elapsed());
     }
 
-    // Anti-CSRF : une ecriture portant un Origin different de Host vient d'une page tierce.
+    // Anti-CSRF: a write with an Origin different from Host came from another site.
     if (isCrossOriginWrite(method, headerValue(headerBlock, "Origin"),
                            headerValue(headerBlock, "Host"))) {
         reply(sock, 403, reasonFor(403), "{\"error\":\"cross_origin_forbidden\"}",
@@ -252,7 +252,7 @@ void HttpServer::onSocketReadyRead(QTcpSocket* sock) {
         return;
     }
 
-    // Meme decoupe que handleRequest : la garde et le routage voient le meme chemin.
+    // Use the same parsing as handleRequest so the guard and router see the same path.
     const int query = path.indexOf('?');
     if (isApiPath(query < 0 ? path : path.left(query))
         && !isAuthorized(headerValue(headerBlock, "Authorization"), m_apiKey)) {
@@ -336,7 +336,7 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
         return;
     }
 
-    // ---- API metier /api/v1 : deleguee au domaine photo (PhotoApi) ----
+    // ---- Business API /api/v1: delegated to the photo domain (PhotoApi) ----
     if (path.startsWith("/api/")) {
         IModule* mod = m_registry ? m_registry->firstOfType(QStringLiteral("photo")) : nullptr;
         auto* photos = qobject_cast<PhotoModule*>(mod);
@@ -365,7 +365,7 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
                 watcher->deleteLater();
                 const qint64 elapsedMs = timer.elapsed();
                 if (isLibraryPath && elapsedMs >= 500) {
-                    qWarning() << "morfPhoto slow library request:" << elapsedMs << "ms, HTTP" << r.api.code;
+                    qWarning() << "Immage Accelerator slow library request:" << elapsedMs << "ms, HTTP" << r.api.code;
                 }
                 if (!sp || sp->state() == QAbstractSocket::UnconnectedState)
                     return;
@@ -375,8 +375,8 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
             watcher->setFuture(QtConcurrent::run(&m_apiReadPool,
                 [photos, method, pathStr, queryString, body, isLibraryPath, ifNoneMatch]() -> ApiReadResult {
                     QByteArray extraHeaders;
-                    // Flux de changements : son ETag vient de (catalog_id, high_water), pas de
-                    // catalog_revision, et il faut lire une base en lecture pour le calculer.
+                    // Change feed: its ETag comes from (catalog_id, high_water), not catalog_revision;
+                    // calculating it requires reading from the database.
                     if (isLibraryPath && pathStr == QLatin1String("/api/v1/library/changes")) {
                         QString catalogId;
                         qint64 highWater = 0;
@@ -418,13 +418,13 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
         const PhotoApi::Result r = api.handle(method, pathStr, queryString, body);
         const qint64 elapsedMs = timer.elapsed();
         if (isLibraryPath && elapsedMs >= 500) {
-            qWarning() << "morfPhoto slow library request:" << elapsedMs << "ms, HTTP" << r.code;
+            qWarning() << "Immage Accelerator slow library request:" << elapsedMs << "ms, HTTP" << r.code;
         }
         reply(sock, r.code, reasonFor(r.code), r.body, r.contentType, method == "GET");
         return;
     }
 
-    // ---- Routes GET ------------------------------------------------------
+    // ---- GET routes ------------------------------------------------------
     if (method != "GET") {
         code = 405; reason = "Method Not Allowed";
         out = "{\"error\":\"method not allowed\"}";
@@ -473,8 +473,8 @@ void HttpServer::serveThumbnail(QTcpSocket* sock, const QByteArray& method,
         return;
     }
 
-    // Le travail ne retient ni le module ni la socket. Le thread HTTP seul
-    // installe et retire les demandes et publie les réponses.
+    // The worker does not retain the module or socket. Only the HTTP thread registers
+    // and removes requests and publishes responses.
     ++requests;
     struct ThumbnailResult {
         QByteArray jpeg;
@@ -492,7 +492,7 @@ void HttpServer::serveThumbnail(QTcpSocket* sock, const QByteArray& method,
         const auto& jpeg = result.jpeg;
         watcher->deleteLater();
         if (logCached) {
-            qInfo().noquote() << "morfPhoto HTTP thumbnail cache" << (jpeg.isEmpty() ? "miss" : "hit")
+            qInfo().noquote() << "Immage Accelerator HTTP thumbnail cache" << (jpeg.isEmpty() ? "miss" : "hit")
                               << "queue_ms" << result.queueMs << "read_ms" << result.readMs;
         }
         if (!socket || socket->state() == QAbstractSocket::UnconnectedState)
@@ -529,17 +529,17 @@ QByteArray HttpServer::buildStatusJson() const {
     o["ts"]       = static_cast<double>(QDateTime::currentSecsSinceEpoch());
     o["metrics"]  = m_registry ? m_registry->metrics() : QJsonObject{};
 
-    // Activite EN COURS (contrat generique `activity/1`) : champ OPTIONNEL, present
-    // seulement quand un module travaille. morfMonitor le lit en temps reel. Jamais
-    // dans le heartbeat beacon. Voir morfSystem/docs/CONTRAT-ACTIVITE.md.
+    // CURRENT activity (generic `activity/1` contract): optional field present only
+    // while a module is working. morfMonitor reads it in real time. Never included
+    // in the beacon heartbeat. See morfSystem/docs/CONTRAT-ACTIVITE.md.
     const QJsonObject activity = m_registry ? m_registry->activity() : QJsonObject{};
     if (!activity.isEmpty())
         o["activity"] = activity;
 
-    // Detail annonce (API) depuis le point UNIQUE. Tout service
-    // morfSystem se decrit ainsi. describeService n'emet `web_ui` que si une
-    // interface est declaree dans fillAnnouncedDetail ; morfPhoto etant
-    // sans interface, seul le bloc `api` apparait.
+    // API announcement details come from one SHARED source of truth. All morfSystem
+    // services describe themselves this way. describeService emits `web_ui` only
+    // when fillAnnouncedDetail declares an interface; Immage Accelerator has no UI, so only
+    // the `api` block appears.
     morfbeacon::PresenceConfig self;
     fillAnnouncedDetail(self);
     const QJsonObject detail = morfbeacon::describeService(self, port());
@@ -569,7 +569,7 @@ void HttpServer::reply(QTcpSocket* sock, int code, const QByteArray& reason, con
 
     const auto route = sock->property("httpLogRoute");
     if (route.isValid()) {
-        qInfo().noquote() << "morfPhoto HTTP" << route.toString() << "status" << code
+        qInfo().noquote() << "Immage Accelerator HTTP" << route.toString() << "status" << code
                           << "handler_ms" << m_uptime.elapsed() - sock->property("httpLogStartMs").toLongLong()
                           << "bytes" << payload.size();
     }
@@ -579,7 +579,7 @@ void HttpServer::reply(QTcpSocket* sock, int code, const QByteArray& reason, con
     header += "HTTP/1.1 " + QByteArray::number(code) + " " + reason + "\r\n";
     header += "Content-Type: " + contentType + "\r\n";
     header += "Content-Length: " + QByteArray::number(payload.size()) + "\r\n";
-    // CORS ouvert en lecture seule uniquement : jamais sur une ecriture (CSRF).
+    // CORS is open for reads only, never for writes (CSRF).
     if (allowCors)
         header += "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: ETag, X-Catalog-Revision\r\n";
     header += extraHeaders;
@@ -620,7 +620,7 @@ void HttpServer::reply(QTcpSocket* sock, int code, const QByteArray& reason, con
     // Qt drains queued bytes before closing. Bound the drain for clients that stop reading.
     QTimer::singleShot(10000, sock, [sock, route] {
         if (route.isValid())
-            qWarning().noquote() << "morfPhoto HTTP drain timed out" << route.toString()
+            qWarning().noquote() << "Immage Accelerator HTTP drain timed out" << route.toString()
                                  << "queued_bytes" << sock->bytesToWrite();
         sock->abort();
     });

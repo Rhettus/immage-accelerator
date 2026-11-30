@@ -1,19 +1,19 @@
-# Service systemd pour morfPhoto.
+# systemd unit for morfPhoto.
 #
-# Le binaire et sa configuration sont INSTALLES dans un dossier fixe (par defaut
-# /opt/morfphoto), independant du clone git : deplacer/renommer le depot (ou une
-# synchro Syncthing) ne casse pas le service. morfdeploy remplace __RUN_USER__,
-# __APP_DIR__ et __CONFIG_DIR__.
+# The binary and its configuration are INSTALLED in a fixed directory (by default
+# /opt/morfphoto), independent of the Git clone. Moving or renaming the checkout (or
+# syncing it with Syncthing) does not break the service. morfdeploy replaces
+# __RUN_USER__, __APP_DIR__, and __CONFIG_DIR__.
 #
-# Trois zones distinctes (voir docs/fr/FILESYSTEM.md) : le PROGRAMME dans
-# __APP_DIR__ (/opt), la CONFIG ADMIN en lecture seule dans __CONFIG_DIR__ (/etc),
-# et l'ETAT PERSISTANT dans /var/lib. StateDirectory= fait creer ce dernier par
-# systemd, possede par User= et accessible en ecriture, puis l'expose au service
-# via $STATE_DIRECTORY. C'est la reponse structurelle au probleme de droits qui
-# rendait le coffre morfCollector inecrivable sous un /etc appartenant a root.
+# Three distinct areas (see docs/en/FILESYSTEM.md): the PROGRAM under
+# __APP_DIR__ (/opt), read-only ADMIN CONFIG under __CONFIG_DIR__ (/etc), and
+# PERSISTENT STATE under /var/lib. StateDirectory= has systemd create the latter,
+# owned by User= and writable by the service, then exposes it through
+# $STATE_DIRECTORY. This solves the permissions problem that made morfCollector
+# unable to write its vault under a root-owned /etc directory.
 
 [Unit]
-Description=morfPhoto - service d'indexation de photothèque
+Description=Immage Accelerator - photo library indexing service
 After=local-fs.target network-online.target
 Wants=network-online.target
 
@@ -22,7 +22,7 @@ Type=simple
 User=__RUN_USER__
 Group=__RUN_USER__
 WorkingDirectory=__APP_DIR__
-# Cree et possede /var/lib/morfsystem/morfphoto ; expose $STATE_DIRECTORY.
+# Creates and owns /var/lib/morfsystem/morfphoto; exposes $STATE_DIRECTORY.
 StateDirectory=morfsystem/morfphoto
 ExecStart=__APP_DIR__/morfphoto --config __CONFIG_DIR__/morfphoto.json
 Restart=always

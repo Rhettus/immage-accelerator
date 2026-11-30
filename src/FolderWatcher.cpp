@@ -27,18 +27,18 @@
 namespace morfphoto {
 
 namespace {
-// Un import continu ne doit pas repousser indefiniment la mise a jour.
+// Continuous imports must not postpone updates indefinitely.
 constexpr int kMaxDebounceFactor = 10;
-// Une racine disparue ou remontee est retrouvee a ce rythme.
+// At this interval, a disappeared or remounted root will be detected.
 constexpr int kRearmIntervalMs = 60000;
 
 #ifdef Q_OS_LINUX
-// IN_CLOSE_WRITE plutot que IN_CREATE pour les fichiers : une photo n'est lue
-// qu'une fois sa copie terminee.
+// Use IN_CLOSE_WRITE rather than IN_CREATE for files: read a photo only after
+// its copy has finished.
 constexpr quint32 kWatchMask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE
                              | IN_CREATE | IN_MOVE_SELF | IN_ONLYDIR;
 
-// Sur un montage reseau, inotify ignore ce que les autres machines modifient.
+// On network mounts, inotify cannot see changes made by other machines.
 bool isRemoteFilesystem(const QString& path) {
     struct statfs fs {};
     if (statfs(QFile::encodeName(path).constData(), &fs) != 0)
@@ -53,7 +53,7 @@ bool isRemoteFilesystem(const QString& path) {
 bool isRelevantFile(const QString& name) {
     if (name == ContextFile::fileName())
         return true;
-    // Le scanner ignore les fichiers caches : inutile de declencher une passe pour eux.
+    // The scanner ignores hidden files, so there is no need to trigger a pass for them.
     if (name.startsWith(QLatin1Char('.')))
         return false;
     const QString extension = QLatin1Char('.') + QFileInfo(name).suffix().toLower();
@@ -127,9 +127,9 @@ QJsonObject FolderWatcher::statusJson() const {
 void FolderWatcher::publishStatus() {
     QStringList notes;
     if (m_limitReached)
-        notes << QStringLiteral("limite fs.inotify.max_user_watches atteinte : surveillance partielle");
+        notes << QStringLiteral("fs.inotify.max_user_watches limit reached: watching is partial");
     if (!m_skipped.isEmpty())
-        notes << QStringLiteral("montage reseau non surveille : %1")
+        notes << QStringLiteral("network mount is not watched: %1")
                      .arg(QStringList(m_skipped.values()).join(QStringLiteral(", ")));
 
     QMutexLocker lock(&m_statusMutex);
@@ -239,7 +239,7 @@ void FolderWatcher::setTargets(const QVector<WatchTarget>& targets) {
 }
 
 void FolderWatcher::armTarget(const WatchTarget& target) {
-    // Sonde bornee d'abord : un statfs nu resterait fige sur un montage mort.
+    // Probe with a timeout first: a plain statfs could hang on a dead mount.
     if (!probeAccessible(target.path, m_probeTimeoutMs))
         return;
     if (isRemoteFilesystem(target.path)) {
@@ -263,8 +263,8 @@ void FolderWatcher::rearm() {
         const auto id = qMakePair(quint64(st.st_dev), quint64(st.st_ino));
         if (m_pathToWd.contains(target.path) && m_rootIds.value(target.path) == id)
             continue;
-        // Racine revenue ou remontee. Surtout PAS de passe ici : un point de montage
-        // vide ferait marquer disparue toute la phototheque.
+        // Root returned or was remounted. Do NOT start a pass here: an empty mount point
+        // would mark the entire library as missing.
         removeTree(target.path);
         armTarget(target);
     }
@@ -337,7 +337,7 @@ void FolderWatcher::onReadable() {
 
 void FolderWatcher::handleEvent(int wd, quint32 mask, const QString& name) {
     if (mask & IN_Q_OVERFLOW) {
-        // Des evenements sont perdus : seule une passe sur tout le perimetre est sure.
+        // Events were lost: only a pass over the full scope is reliable.
         QVector<IndexScope> all;
         all.reserve(m_targets.size());
         for (const WatchTarget& target : std::as_const(m_targets))
@@ -351,7 +351,7 @@ void FolderWatcher::handleEvent(int wd, quint32 mask, const QString& name) {
             m_pathToWd.remove(path);
         return;
     }
-    // Un demontage n'est pas une suppression : il ne declenche jamais de passe.
+    // An unmount is not a deletion and must never trigger a pass.
     if (mask & IN_UNMOUNT)
         return;
 
@@ -359,7 +359,7 @@ void FolderWatcher::handleEvent(int wd, quint32 mask, const QString& name) {
     if (directory.isEmpty())
         return;
     if (mask & IN_MOVE_SELF) {
-        // Le parent signale deja un sous-dossier deplace ; reste le cas d'une racine.
+        // The parent already reports a moved subdirectory; this handles the root case.
         for (const WatchTarget& target : std::as_const(m_targets))
             if (target.path == directory)
                 removeTree(directory);

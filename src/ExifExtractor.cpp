@@ -23,24 +23,24 @@ namespace morfphoto {
 
 namespace {
 
-// Tags demandés à ExifTool, un par ligne (protocole argfile). Le suffixe `#`
-// force la valeur NUMÉRIQUE brute (pas la conversion lisible). Plusieurs alias
-// d'objectif et de date : tous les boîtiers ne les nomment pas pareil.
+// Tags requested from ExifTool, one per line (argfile protocol). The `#` suffix
+// forces the raw NUMERIC value instead of a formatted value. Multiple aliases are
+// requested for lens and date because camera models use different tag names.
 const char* const kTags[] = {
     "-DateTimeOriginal", "-CreateDate", "-Make", "-Model",
     "-LensModel", "-LensID", "-Lens",
     "-FocalLength#", "-FocalLengthIn35mmFormat#", "-FNumber#",
-    "-ExposureTime#",          // vitesse numérique en secondes -> shutter_speed_s
-    "-ShutterSpeed",           // vitesse lisible « 1/250 » -> shutter_speed
-    // ISO : tag EXIF standard explicite. Un « -ISO# » nu laisse exiftool choisir parmi
-    // les doublons, et sur les Ricoh/Pentax il renvoie le code d'index brut des notes
-    // constructeur (9 pour ISO 200) au lieu de la vraie valeur.
+    "-ExposureTime#",          // numeric shutter speed in seconds -> shutter_speed_s
+    "-ShutterSpeed",           // readable shutter speed `1/250` -> shutter_speed
+    // ISO: request the explicit standard EXIF tag. A bare `-ISO#` lets ExifTool choose
+    // among duplicate tags; on Ricoh/Pentax it can return the raw maker-note index
+    // code (9 for ISO 200) instead of the actual value.
     "-ExifIFD:ISO#", "-ExposureCompensation#", "-Rating#",
     "-GPSLatitude#", "-GPSLongitude#",
 };
 
-// Champs de la bibliotheque, demandes seulement quand elle est activee : sans elle,
-// raw_exif garde exactement son contenu habituel.
+// Library fields, requested only when the library is enabled. Otherwise raw_exif
+// retains exactly its usual contents.
 const char* const kLibraryTags[] = {
     "-Subject", "-HierarchicalSubject", "-Label", "-Title", "-Description", "-Creator",
     "-Rights", "-XMP-dc:Publisher", "-XMP-acdsee:Notes", "-ExifIFD:SerialNumber",
@@ -48,15 +48,15 @@ const char* const kLibraryTags[] = {
     "-ExifIFD:ExifImageWidth#", "-ExifIFD:ExifImageHeight#",
 };
 
-// Format de date ISO imposé : « 2024-06-15 14:23:01 ». SQLite sait le lire, et
-// la colonne calculée `taken_year` peut en extraire l'année.
+// Enforce ISO date format, e.g. `2024-06-15 14:23:01`. SQLite can read it, and the
+// generated `taken_year` column can extract the year.
 const char* const kDateFormat = "%Y-%m-%d %H:%M:%S";
 constexpr int kTimeoutMs = 15000;
 
-// Sonde de disponibilité (« -ver ») : plus courte, elle ne lit pas de fichier.
+// Availability probe (`-ver`): shorter because it does not read a file.
 constexpr int kProbeTimeoutMs = 5000;
 
-// Assemble le bloc d'arguments commun (JSON, charset, format de date, tags).
+// Build the shared argument block (JSON, charset, date format, and tags).
 QStringList argBlock(bool libraryTags) {
     QStringList args;
     args << QStringLiteral("-fast")
@@ -71,7 +71,7 @@ QStringList argBlock(bool libraryTags) {
     return args;
 }
 
-// Premier alias texte présent et non vide (objectif, date...).
+// First present, non-empty text alias (lens, date, etc.).
 QVariant firstStr(const QJsonObject& o, std::initializer_list<const char*> keys) {
     for (const char* k : keys) {
         const QString s = o.value(QLatin1String(k)).toString().trimmed();
@@ -86,7 +86,7 @@ QVariant strVar(const QJsonObject& o, const char* key) {
     return s.isEmpty() ? QVariant() : QVariant(s);
 }
 
-// Valeur numérique tolérante : nombre JSON, ou chaîne convertible, sinon NULL.
+// Tolerant numeric value: JSON number or convertible string; otherwise NULL.
 QVariant numVar(const QJsonObject& o, const char* key) {
     const QJsonValue v = o.value(QLatin1String(key));
     if (v.isDouble()) return v.toDouble();
@@ -121,24 +121,24 @@ int ExifExtractor::markerPos(const QByteArray& buf, const QByteArray& marker) {
 bool ExifExtractor::probe(const QString& binary, QString* detail) {
     QProcess proc;
     proc.start(binary, {QStringLiteral("-ver")});
-    // Binaire absent du PATH, ou droits manquants : le process ne démarre même pas.
+    // The binary is missing from PATH or permissions are insufficient, so the process cannot start.
     if (!proc.waitForStarted(kProbeTimeoutMs)) {
         if (detail)
-            *detail = QStringLiteral("binaire introuvable ou non demarrable : %1").arg(binary);
+            *detail = QStringLiteral("binary not found or could not be started: %1").arg(binary);
         return false;
     }
     if (!proc.waitForFinished(kProbeTimeoutMs)) {
         proc.kill();
         proc.waitForFinished(kProbeTimeoutMs);
         if (detail)
-            *detail = QStringLiteral("pas de reponse a « %1 -ver »").arg(binary);
+            *detail = QStringLiteral("no response from “%1 -ver”").arg(binary);
         return false;
     }
-    // « -ver » n'écrit que le numéro de version sur stdout et sort avec 0.
+    // `-ver` writes only the version number to stdout and exits with status 0.
     const QString ver = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
     if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0 || ver.isEmpty()) {
         if (detail)
-            *detail = QStringLiteral("« %1 -ver » a echoue").arg(binary);
+            *detail = QStringLiteral("“%1 -ver” failed").arg(binary);
         return false;
     }
     if (detail)
@@ -162,7 +162,7 @@ void ExifExtractor::setLibraryTags(bool enabled) {
 void ExifExtractor::open() {
     if (!m_stayOpen || m_proc)
         return;
-    // `-@ -` : ExifTool lit ses arguments sur stdin, jusqu'à un `-execute`.
+    // `-@ -`: ExifTool reads arguments from stdin up to an `-execute` command.
     m_proc = new QProcess();
     m_proc->setProcessChannelMode(QProcess::SeparateChannels);
     m_proc->start(m_binary, {QStringLiteral("-stay_open"), QStringLiteral("True"),
@@ -209,10 +209,10 @@ ExifData ExifExtractor::extract(const QString& path, QString* error) {
         ? QFileInfo(path).absoluteFilePath()
         : path;
 
-    // Le protocole argfile est ligne par ligne : un \n ou \r dans le nom injecterait des
-    // arguments ExifTool arbitraires (ex. « -overwrite_original »). Fichier refuse.
+    // The argfile protocol is line-based: a newline or carriage return in the filename
+    // could inject arbitrary ExifTool arguments (e.g. `-overwrite_original`). Reject it.
     if (file.contains(QLatin1Char('\n')) || file.contains(QLatin1Char('\r'))) {
-        *err = QStringLiteral("ExifTool: nom de fichier avec saut de ligne refuse");
+        *err = QStringLiteral("ExifTool: filename containing a newline was rejected");
         return {};
     }
 
@@ -246,8 +246,8 @@ QHash<QString, QPair<ExifData, QString>> ExifExtractor::extractBatch(const QStri
         m_batchWorkers.push_back(std::move(worker));
     }
 
-    // Chaque voie réutilise son QProcess persistant. Les résultats sont réunis
-    // avant de reprendre les écritures SQLite dans le thread de la passe.
+    // Each worker reuses its persistent QProcess. Results are collected before SQLite
+    // writes resume in the indexing thread.
     std::vector<std::future<Results>> workersInFlight;
     workersInFlight.reserve(neededWorkers);
     for (qsizetype lane = 1; lane < lanes; ++lane) {
@@ -266,33 +266,33 @@ QString ExifExtractor::readPersistent(const QString& path, QString* error) {
     if (!m_proc || m_proc->state() != QProcess::Running)
         restartProc();
     if (!m_proc || m_proc->state() != QProcess::Running) {
-        *error = QStringLiteral("ExifTool: process indisponible pour %1").arg(path);
+        *error = QStringLiteral("ExifTool: process unavailable for %1").arg(path);
         return {};
     }
 
     ++m_counter;
     const QByteArray marker = "{ready" + QByteArray::number(m_counter) + "}";
 
-    // Pousser le bloc d'arguments, un par ligne, puis l'ordre d'exécution numéroté.
+    // Send the argument block, one per line, followed by the numbered execution command.
     QByteArray payload;
     for (const QString& a : argBlock(m_libraryTags))
         payload += a.toUtf8() + "\n";
-    // Un chemin absolu ne peut pas être pris pour une option. Dans le flux
-    // persistant, « -- » ferait aussi passer « -executeN » pour un fichier.
+    // An absolute path cannot be mistaken for an option. In the persistent stream,
+    // `--` would also make `-executeN` be treated as a filename.
     payload += path.toUtf8() + "\n";
     payload += "-execute" + QByteArray::number(m_counter) + "\n";
     m_proc->write(payload);
     m_proc->waitForBytesWritten(kTimeoutMs);
 
-    // Lire jusqu'au marqueur {readyN} (exclu de la sortie). Le marqueur n'est reconnu
-    // qu'en DEBUT de ligne et suivi d'un saut de ligne : un nom de fichier contenant
-    // « {readyN} » apparait dans le JSON (SourceFile) au milieu d'une ligne et ne doit
-    // pas couper la lecture, sous peine de desynchroniser tout le flux suivant.
+    // Read through the {readyN} marker (excluding it from the output). Recognize it
+    // only at the START of a line and when followed by a newline. A filename containing
+    // `{readyN}` appears in the JSON (SourceFile) mid-line and must not stop the read,
+    // or the rest of the stream would become desynchronized.
     QByteArray buf;
     int at = -1;
     while ((at = markerPos(buf, marker)) < 0) {
         if (!m_proc->waitForReadyRead(kTimeoutMs)) {
-            *error = QStringLiteral("ExifTool: pas de reponse pour %1").arg(path);
+            *error = QStringLiteral("ExifTool: no response for %1").arg(path);
             restartProc();
             return {};
         }
@@ -305,7 +305,7 @@ QString ExifExtractor::readOnce(const QString& path, QString* error) {
     QProcess proc;
     proc.start(m_binary, argBlock(m_libraryTags) << QStringLiteral("--") << path);
     if (!proc.waitForFinished(kTimeoutMs)) {
-        *error = QStringLiteral("ExifTool: delai depasse pour %1").arg(path);
+        *error = QStringLiteral("ExifTool: timed out for %1").arg(path);
         return {};
     }
     const QByteArray out = proc.readAllStandardOutput();
@@ -346,7 +346,7 @@ ExifData ExifExtractor::mapTags(const QString& json, QString* error) {
     d.latitude             = numVar(o, "GPSLatitude");
     d.longitude            = numVar(o, "GPSLongitude");
 
-    // raw_exif : tags renvoyés, hors SourceFile, pour extension future.
+    // raw_exif: returned tags except SourceFile, for future extensions.
     QJsonObject raw = o;
     raw.remove(QStringLiteral("SourceFile"));
     d.raw = raw;
@@ -367,7 +367,7 @@ QSize ExifExtractor::originalSize(const QJsonObject& tags, bool raw) {
     if (!raw)
         return size("ImageWidth", "ImageHeight");
 
-    // Un RAW peut annoncer les dimensions du JPEG d'aperçu dans les tags génériques.
+    // A RAW file can report the embedded JPEG preview dimensions in its generic tags.
     const QSize exif = size("ExifImageWidth", "ExifImageHeight");
     return exif.isEmpty() ? size("RawImageWidth", "RawImageHeight") : exif;
 }

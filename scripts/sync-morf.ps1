@@ -1,16 +1,16 @@
-# Resynchronise la copie vendorée de morfBeacon dans third_party/morf/beacon
-# depuis le dépôt source voisin.
+# Resync the vendored copy of morfBeacon under third_party/morf/beacon
+# from the neighboring source checkout.
 #
-# Source par défaut : le dossier parent du projet (ex. 01-Travail/).
-# Surcharge possible : $env:MORF_SRC_BASE = "C:\chemin\vers\depots"
+# Default source: the project parent directory (e.g. 01-Travail/).
+# Override: $env:MORF_SRC_BASE = "C:\path\to\checkouts"
 $ErrorActionPreference = "Stop"
 
-$root = Split-Path -Parent $PSScriptRoot        # racine du projet
+$root = Split-Path -Parent $PSScriptRoot        # project root
 $srcBase = if ($env:MORF_SRC_BASE) { $env:MORF_SRC_BASE } else { Split-Path -Parent $root }
 
 function Sync-One($name, $srcDir, $dstDir) {
     if (-not (Test-Path $srcDir)) {
-        Write-Error "Source introuvable pour $name : $srcDir (définir MORF_SRC_BASE si ailleurs)"
+        Write-Error "Source not found for ${name}: $srcDir (set MORF_SRC_BASE if elsewhere)"
     }
     Remove-Item -Recurse -Force "$dstDir\include", "$dstDir\src" -ErrorAction SilentlyContinue
     Copy-Item -Recurse "$srcDir\include" "$dstDir\include"
@@ -20,15 +20,15 @@ function Sync-One($name, $srcDir, $dstDir) {
     Write-Output "OK  $name  (version $v)"
 }
 
-# morfPhoto n'embarque que morfBeacon. Le depot source peut s'appeler
-# « morfBeacon » ou « morfBeacon_travail » : on prend le premier trouve.
+# morfPhoto vendors only morfBeacon. The source checkout may be named
+# morfBeacon or morfBeacon_travail; use the first one found.
 $beaconSrc = if (Test-Path "$srcBase\morfBeacon") { "$srcBase\morfBeacon" } else { "$srcBase\morfBeacon_travail" }
 
 Sync-One "morfBeacon" $beaconSrc "$root\third_party\morf\beacon"
 
-# Coeur de deploiement (morfdeploy) : paquet Python, source de verite = depot dedie
-# « morfDeploy ». Repli transitoire sur morfTools\lib\morfdeploy tant que la
-# migration n'est pas faite.
+# Deployment core (morfdeploy): Python package; its source of truth is the dedicated
+# morfDeploy checkout. Temporarily fall back to morfTools\lib\morfdeploy until
+# all projects have migrated.
 $deploySrc = $null; $deployVer = $null
 if     (Test-Path "$srcBase\morfDeploy\morfdeploy")         { $deploySrc = "$srcBase\morfDeploy\morfdeploy";         $deployVer = "$srcBase\morfDeploy\VERSION" }
 elseif (Test-Path "$srcBase\morfDeploy_travail\morfdeploy") { $deploySrc = "$srcBase\morfDeploy_travail\morfdeploy"; $deployVer = "$srcBase\morfDeploy_travail\VERSION" }
@@ -44,7 +44,7 @@ if ($deploySrc -and (Test-Path $deploySrc)) {
     if ($deployVer -and (Test-Path $deployVer)) { Copy-Item $deployVer "$deployDst\VERSION" }
     Write-Output "OK  morfdeploy"
 } else {
-    Write-Error "Source introuvable pour morfdeploy (morfDeploy ou morfTools\lib\morfdeploy)"
+    Write-Error "Source not found for morfdeploy (morfDeploy or morfTools\lib\morfdeploy)"
 }
 
-Write-Output "Synchronisation terminee. Le CMakeLists vendore n'est pas modifie."
+Write-Output "Synchronization complete. The vendored CMakeLists is unchanged."

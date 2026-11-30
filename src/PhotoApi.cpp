@@ -1,5 +1,5 @@
 /*
- * morfPhoto
+ * Immage Accelerator
  * Copyright (C) 2026 morfredus
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -21,7 +21,7 @@ namespace {
 
 constexpr int kDefaultPageSize = 50;
 constexpr int kMaxPageSize     = 500;
-constexpr int kDefaultChangesLimit = 500;   // /library/changes : page par defaut
+constexpr int kDefaultChangesLimit = 500;   // Default page size for /library/changes
 constexpr int kMaxChangesLimit     = 1000;
 
 QByteArray toBytes(const QJsonObject& o) {
@@ -40,7 +40,7 @@ PhotoApi::Result error(int code, const QString& err, const QString& detail = {})
     return {code, toBytes(o)};
 }
 
-// Entier positif d'un paramètre de requête, ou défaut si absent. -1 => invalide.
+// Parse a positive query parameter, using the default if omitted or -1 if invalid.
 int positiveIntParam(const QUrlQuery& q, const QString& key, int fallback) {
     if (!q.hasQueryItem(key))
         return fallback;
@@ -49,7 +49,7 @@ int positiveIntParam(const QUrlQuery& q, const QString& key, int fallback) {
     return (ok && n >= 1) ? n : -1;
 }
 
-// Lit les criteres de GET /api/v1/library. false + *detail si une valeur est invalide.
+// Parse GET /api/v1/library filters. Return false and set *detail on invalid input.
 bool parseLibraryFilter(const QUrlQuery& query, LibraryFilter* f, QString* detail) {
     auto list = [&query](const char* key) {
         return query.allQueryItemValues(QLatin1String(key), QUrl::FullyDecoded);
@@ -67,7 +67,7 @@ bool parseLibraryFilter(const QUrlQuery& query, LibraryFilter* f, QString* detai
         *out = text(key).toInt(&ok);
         if (ok && *out >= 0 && *out <= max)
             return true;
-        *detail = QStringLiteral("`%1` doit etre compris entre 0 et %2").arg(QLatin1String(key)).arg(max);
+        *detail = QStringLiteral("`%1` must be between 0 and %2").arg(QLatin1String(key)).arg(max);
         return false;
     };
     if (!boundedInt("min_rating", 5, &f->minRating) || !boundedInt("labels", 31, &f->labels))
@@ -76,18 +76,18 @@ bool parseLibraryFilter(const QUrlQuery& query, LibraryFilter* f, QString* detai
     f->rejected = text("rejected");
     f->edited = text("edited");
     if (!QStringList{"", "all", "hide", "only"}.contains(f->rejected)) {
-        *detail = QStringLiteral("`rejected` : all, hide ou only");
+        *detail = QStringLiteral("`rejected`: all, hide, or only");
         return false;
     }
     if (!QStringList{"", "all", "edited", "unedited"}.contains(f->edited)) {
-        *detail = QStringLiteral("`edited` : all, edited ou unedited");
+        *detail = QStringLiteral("`edited`: all, edited, or unedited");
         return false;
     }
     f->takenFrom = text("taken_from");
     f->takenTo = text("taken_to");
     for (const QString& date : {f->takenFrom, f->takenTo}) {
         if (!date.isEmpty() && !QDate::fromString(date, QStringLiteral("yyyy-MM-dd")).isValid()) {
-            *detail = QStringLiteral("date attendue au format AAAA-MM-JJ : %1").arg(date);
+            *detail = QStringLiteral("expected date in YYYY-MM-DD format: %1").arg(date);
             return false;
         }
     }
@@ -116,7 +116,7 @@ PhotoApi::PhotoApi(PhotoModule* module) : m_module(module) {}
 PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                                   const QString& queryString, const QByteArray& body) {
     if (!m_module)
-        return error(503, QStringLiteral("unavailable"), QStringLiteral("module photo absent"));
+        return error(503, QStringLiteral("unavailable"), QStringLiteral("photo module is unavailable"));
 
     QString sub = path;
     if (sub.endsWith('/'))
@@ -127,10 +127,10 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
     const QStringList seg = sub.split('/', Qt::SkipEmptyParts);
     const QUrlQuery query(queryString);
 
-    // ---- /library... : EXIF + XMP reunis, servis depuis la base sans toucher au disque ----
+    // ---- /library routes combine EXIF and XMP from the database ----
     if (!seg.isEmpty() && seg[0] == QLatin1String("library")) {
         if (!m_module->libraryEnabled())
-            return error(404, QStringLiteral("library_disabled"), QStringLiteral("activer xmp.enabled"));
+            return error(404, QStringLiteral("library_disabled"), QStringLiteral("enable xmp.enabled"));
         if (method != "GET")
             return error(405, QStringLiteral("method_not_allowed"));
         if (seg.size() == 2 && seg[1] == QLatin1String("subfolders")) {
@@ -142,7 +142,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             const QJsonObject result = m_module->librarySubfolders(folder);
             return result.isEmpty() ? error(503, QStringLiteral("catalog_unavailable")) : ok(result);
         }
-        // Flux de changements : delta du catalogue pour les miroirs locaux.
+        // Catalog change feed for local mirrors.
         if (seg.size() == 2 && seg[1] == QLatin1String("changes")) {
             auto intParam = [&query](const QString& key, qint64 fallback, qint64 minimum, qint64* out) {
                 if (!query.hasQueryItem(key)) { *out = fallback; return true; }
@@ -157,7 +157,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 || !intParam(QStringLiteral("after_id"), 0, 0, &afterId)
                 || !intParam(QStringLiteral("limit"), kDefaultChangesLimit, 1, &limit))
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("after_seq/after_id/limit invalide"));
+                             QStringLiteral("invalid after_seq/after_id/limit"));
             limit = qMin<qint64>(limit, kMaxChangesLimit);
             const QJsonObject feed = m_module->libraryChanges(afterSeq, afterId, static_cast<int>(limit));
             if (feed.isEmpty())
@@ -184,14 +184,14 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 return items(QJsonArray{});
             const QStringList parts = rawIds.split(QLatin1Char(','));
             if (parts.size() > kMaxPageSize)
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("ids invalide"));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("invalid ids"));
             QVector<int> ids;
             ids.reserve(parts.size());
             for (const QString& part : parts) {
                 bool okId = false;
                 const int id = part.trimmed().toInt(&okId);
                 if (!okId || id < 1)
-                    return error(400, QStringLiteral("bad_request"), QStringLiteral("ids invalide"));
+                    return error(400, QStringLiteral("bad_request"), QStringLiteral("invalid ids"));
                 ids.append(id);
             }
             const QString rawParam = query.queryItemValue(QStringLiteral("raw"));
@@ -207,7 +207,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         const int page = positiveIntParam(query, QStringLiteral("page"), 1);
         const int pageSize = positiveIntParam(query, QStringLiteral("page_size"), kDefaultPageSize);
         if (page < 0 || pageSize < 0)
-            return error(400, QStringLiteral("bad_request"), QStringLiteral("page/page_size invalide"));
+            return error(400, QStringLiteral("bad_request"), QStringLiteral("invalid page/page_size"));
         const QString cursor = query.queryItemValue(QStringLiteral("cursor"), QUrl::FullyDecoded).trimmed();
         const QString skipTotalParam = query.queryItemValue(QStringLiteral("skip_total"));
         const bool skipTotal = skipTotalParam == QLatin1String("true") || skipTotalParam == QLatin1String("1");
@@ -215,7 +215,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         const QByteArray payload = m_module->libraryListJson(filter, page, qMin(pageSize, kMaxPageSize),
                                                              cursor, &cursorValid, skipTotal);
         if (!cursorValid)
-            return error(400, QStringLiteral("bad_request"), QStringLiteral("cursor invalide"));
+            return error(400, QStringLiteral("bad_request"), QStringLiteral("invalid cursor"));
         return {200, payload};
     }
 
@@ -224,10 +224,9 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         if (method != "GET")
             return error(405, QStringLiteral("method_not_allowed"));
         if (seg.size() == 1) {
-            // Echantillon representatif d'un dossier (apercu de qualification) : `count`
-            // chemins repartis sur toute la journee et dedupliques par radical (jamais
-            // le RAW ET le JPEG d'une meme prise). Distinct de la pagination : on ne veut
-            // PAS les N premieres, qui sont souvent la meme scene.
+            // Sample `count` paths across the whole day for the qualification preview.
+            // Deduplicate by stem to avoid returning both RAW and JPEG for one capture.
+            // The first page alone often contains only one scene.
             if (query.hasQueryItem(QStringLiteral("sample"))) {
                 const QString dir = query.queryItemValue(QStringLiteral("directory"), QUrl::FullyDecoded);
                 if (dir.isEmpty())
@@ -237,18 +236,18 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 int n = query.queryItemValue(QStringLiteral("sample")).toInt(&okN);
                 if (!okN || n < 1)
                     return error(400, QStringLiteral("bad_request"),
-                                 QStringLiteral("`sample` doit etre un entier positif"));
+                                 QStringLiteral("`sample` must be a positive integer"));
                 n = qMin(n, 100);
                 QJsonArray arr;
                 for (const QString& p : m_module->directorySample(dir, n))
                     arr.append(QJsonObject{{QStringLiteral("path"), p}});
                 return items(arr);
             }
-            // Liste paginée + filtrée.
+            // Paginated, filtered list.
             const int page = positiveIntParam(query, QStringLiteral("page"), 1);
             int pageSize   = positiveIntParam(query, QStringLiteral("page_size"), kDefaultPageSize);
             if (page < 0 || pageSize < 0)
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("page/page_size invalide"));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("invalid page/page_size"));
             pageSize = qMin(pageSize, kMaxPageSize);
             static const QStringList kFilters =
                 {"year", "camera", "lens", "type", "folder", "directory", "state"};
@@ -256,8 +255,8 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             for (const QString& key : kFilters) {
                 if (!query.hasQueryItem(key))
                     continue;
-                // Un chemin de repertoire porte des '/' encodes en %2F que QUrlQuery garde
-                // encodes par defaut : le decoder entierement pour retrouver le chemin reel.
+                // QUrlQuery preserves encoded slashes by default. Decode the entire value
+                // to recover the directory path.
                 const QString v = (key == QLatin1String("directory"))
                     ? query.queryItemValue(key, QUrl::FullyDecoded)
                     : query.queryItemValue(key);
@@ -266,7 +265,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                     const int n = v.toInt(&okInt);
                     if (!okInt)
                         return error(400, QStringLiteral("bad_request"),
-                                     QStringLiteral("valeur entiere attendue: %1").arg(key));
+                                     QStringLiteral("expected integer value: %1").arg(key));
                     filters[key] = n;
                 } else {
                     filters[key] = v;
@@ -288,11 +287,11 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         bool found = false;
         const QJsonObject photo = m_module->getPhoto(id, &found);
         if (!found)
-            return error(404, QStringLiteral("not_found"), QStringLiteral("photo %1 inconnue").arg(id));
+            return error(404, QStringLiteral("not_found"), QStringLiteral("photo %1 not found").arg(id));
         return ok(photo);
     }
 
-    // ---- /contexts : repertoires + leur contexte (ecran de qualification PhotoHub) ----
+    // ---- /contexts lists directories and their context for PhotoHub ----
     if (!seg.isEmpty() && seg[0] == QLatin1String("contexts")) {
         if (seg.size() != 1)
             return error(404, QStringLiteral("not_found"), path);
@@ -304,26 +303,25 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             static const QStringList kStates = {"qualified", "unqualified", "invalid"};
             if (!kStates.contains(status))
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("status inconnu (qualified|unqualified|invalid): %1").arg(status));
+                             QStringLiteral("unknown status (qualified|unqualified|invalid): %1").arg(status));
         }
         return items(m_module->listContexts(status));
     }
 
-    // ---- /context : contexte d'UN repertoire (lecture, ecriture, retrait) ----
-    // GET  ?directory=... : le contexte, ou { status: "unqualified" }.
-    // PUT  {directory, context, subject, motif?, description?} : ecrit `.morfphoto.json`
-    //      (morfPhoto est l'unique ecrivain). context ET subject obligatoires (contrat V2).
-    // DELETE ?directory=... : retire le fichier (le dossier redevient non qualifie).
+    // ---- /context reads, writes, or removes one directory's context ----
+    // GET ?directory=... returns the context or { status: "unqualified" }.
+    // PUT {directory, context, subject, motif?, description?} writes .morfphoto.json.
+    // The v2 contract requires both context and subject. The service owns writes.
+    // DELETE ?directory=... removes the file and marks the folder unqualified.
     if (!seg.isEmpty() && seg[0] == QLatin1String("context")) {
         if (seg.size() != 1)
             return error(404, QStringLiteral("not_found"), path);
 
         if (method == "GET") {
-            // FullyDecoded : un chemin porte des '/' encodes en %2F que QUrlQuery
-            // garde encodes par defaut (semantique des delimiteurs) ; on veut le chemin reel.
+            // Fully decode the value because QUrlQuery leaves encoded slashes as %2F.
             const QString directory = query.queryItemValue(QStringLiteral("directory"), QUrl::FullyDecoded);
             if (directory.isEmpty())
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` obligatoire"));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` is required"));
             return ok(m_module->getContext(directory));
         }
         if (method == "PUT") {
@@ -332,10 +330,10 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             const QString context   = in.value(QStringLiteral("context")).toString();
             const QString subject   = in.value(QStringLiteral("subject")).toString();
             if (directory.isEmpty())
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` obligatoire"));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` is required"));
             if (context.isEmpty() || subject.isEmpty())
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("`context` et `subject` sont obligatoires (contrat V2)"));
+                             QStringLiteral("`context` and `subject` are required (V2 contract)"));
             const QVariant motif = in.contains(QStringLiteral("motif"))
                 ? QVariant(in.value(QStringLiteral("motif")).toString()) : QVariant();
             const QVariant description = in.contains(QStringLiteral("description"))
@@ -343,22 +341,21 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             QJsonObject out;
             QString err;
             if (!m_module->putContext(directory, context, subject, motif, description, &out, &err)) {
-                const int code = err.contains(QStringLiteral("racine")) ? 403 : 400;
+                const int code = err.contains(QStringLiteral("root")) ? 403 : 400;
                 return error(code, code == 403 ? QStringLiteral("root_violation")
                                                : QStringLiteral("bad_request"), err);
             }
             return ok(out);
         }
         if (method == "DELETE") {
-            // FullyDecoded : un chemin porte des '/' encodes en %2F que QUrlQuery
-            // garde encodes par defaut (semantique des delimiteurs) ; on veut le chemin reel.
+            // Fully decode the value because QUrlQuery leaves encoded slashes as %2F.
             const QString directory = query.queryItemValue(QStringLiteral("directory"), QUrl::FullyDecoded);
             if (directory.isEmpty())
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` obligatoire"));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("`directory` is required"));
             QJsonObject out;
             QString err;
             if (!m_module->deleteContext(directory, &out, &err)) {
-                const int code = err.contains(QStringLiteral("racine")) ? 403 : 400;
+                const int code = err.contains(QStringLiteral("root")) ? 403 : 400;
                 return error(code, code == 403 ? QStringLiteral("root_violation")
                                                : QStringLiteral("bad_request"), err);
             }
@@ -367,18 +364,18 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         return error(405, QStringLiteral("method_not_allowed"));
     }
 
-    // ---- /roots : racines autorisees (lecture seule ; la config est souveraine) ----
+    // ---- /roots lists the allowed roots from the configuration ----
     if (!seg.isEmpty() && seg[0] == QLatin1String("roots")) {
         if (method != "GET")
             return error(405, QStringLiteral("method_not_allowed"));
         return items(m_module->allowedRoots());
     }
 
-    // ---- /sources : sources SMB poussées par PhotoHub (« Envoyer la config ») ----
-    // GET  : liste les sources connues (hostname, slug, mountpoint, mounted).
-    // POST : {host, share, username, password, hostname} monte sous
-    //        /mnt/photos_<hostname> via le helper, valide le CIFS, persiste
-    //        fstab + racine. Le mot de passe n'est jamais stocké par le service.
+    // ---- /sources manages SMB sources submitted by PhotoHub ----
+    // GET lists sources (hostname, slug, mountpoint, mounted).
+    // POST {host, share, username, password, hostname} delegates to the helper
+    // to mount under /mnt/photos_<hostname>, validate CIFS, and persist fstab
+    // and the root. The service stores no password.
     if (!seg.isEmpty() && seg[0] == QLatin1String("sources")) {
         if (seg.size() == 2 && seg[1] == QLatin1String("ready")) {
             if (method != "GET")
@@ -408,13 +405,12 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 hostname = in.value(QStringLiteral("label")).toString().trimmed();
             if (host.isEmpty() || share.isEmpty() || username.isEmpty())
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("`host`, `share` et `username` sont obligatoires"));
+                             QStringLiteral("`host`, `share`, and `username` are required"));
             if (hostname.isEmpty())
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("`hostname` de la machine source est obligatoire"));
-            // `writable` : source qualifiable, montee en lecture/ecriture pour que
-            // morfPhoto y ecrive `.morfphoto.json`. Absent = false (lecture seule),
-            // retro-compatible avec un client plus ancien.
+                             QStringLiteral("`hostname` of the source machine is required"));
+            // Read/write mode allows .morfphoto.json edits. Omitted writable defaults
+            // to false for compatibility with older clients.
             const bool writable = in.value(QStringLiteral("writable")).toBool(false);
             QJsonObject out;
             QString err;
@@ -446,7 +442,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
             const QJsonObject in = QJsonDocument::fromJson(body).object();
             const QString modeStr = in.value(QStringLiteral("mode")).toString(QStringLiteral("incremental"));
             if (modeStr != QLatin1String("incremental") && modeStr != QLatin1String("full"))
-                return error(400, QStringLiteral("bad_request"), QStringLiteral("mode inconnu: %1").arg(modeStr));
+                return error(400, QStringLiteral("bad_request"), QStringLiteral("unknown mode: %1").arg(modeStr));
             const IndexMode mode = (modeStr == QLatin1String("full")) ? IndexMode::Full
                                                                       : IndexMode::Incremental;
             QVector<int> folderIds;
@@ -454,7 +450,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 for (const QJsonValue& v : in.value(QStringLiteral("folder_ids")).toArray()) {
                     if (!v.isDouble())
                         return error(400, QStringLiteral("bad_request"),
-                                     QStringLiteral("folder_ids doit etre une liste d'entiers"));
+                                     QStringLiteral("folder_ids must be an integer array"));
                     folderIds << v.toInt();
                 }
             }
@@ -474,11 +470,11 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 const QJsonObject in = QJsonDocument::fromJson(body).object();
                 const QString folderPath = in.value(QStringLiteral("path")).toString();
                 if (folderPath.isEmpty())
-                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`path` obligatoire"));
+                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`path` is required"));
                 const QVariant label = in.contains(QStringLiteral("label"))
                     ? QVariant(in.value(QStringLiteral("label")).toString()) : QVariant();
                 const bool recursive = in.value(QStringLiteral("recursive")).toBool(true);
-                // Support amovible (CD/DVD, archive) : optionnel, défaut = non amovible.
+                // Removable media such as CDs, DVDs, and archives is opt-in.
                 const bool removable = in.value(QStringLiteral("removable")).toBool(false);
                 const QVariant volumeLabel = in.contains(QStringLiteral("volume_label"))
                     ? QVariant(in.value(QStringLiteral("volume_label")).toString()) : QVariant();
@@ -486,7 +482,7 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                 QString err;
                 if (!m_module->addFolder(folderPath, label, recursive, removable, volumeLabel,
                                          &out, &err)) {
-                    const int code = err.contains(QStringLiteral("racine")) ? 403 : 400;
+                    const int code = err.contains(QStringLiteral("root")) ? 403 : 400;
                     return error(code, code == 403 ? QStringLiteral("root_violation")
                                                    : QStringLiteral("bad_request"), err);
                 }
@@ -498,46 +494,46 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         const int id = seg[1].toInt(&okId);
         if (!okId)
             return error(404, QStringLiteral("not_found"), path);
-        // Restauration d'un dossier retiré : POST /api/v1/folders/{id}/restore.
+        // Restore a soft-deleted folder.
         if (seg.size() == 3 && seg[2] == QLatin1String("restore")) {
             if (method != "POST")
                 return error(405, QStringLiteral("method_not_allowed"));
             QJsonObject out;
             if (!m_module->restoreFolder(id, &out))
-                return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
             return ok(out);
         }
         if (seg.size() != 2)
             return error(404, QStringLiteral("not_found"), path);
         if (method == "PATCH") {
             const QJsonObject in = QJsonDocument::fromJson(body).object();
-            // PATCH partiel : n'importe quel sous-ensemble de champs réglables. Au
-            // moins un champ reconnu doit être présent, sinon la requête ne fait rien.
+            // PATCH accepts any subset of writable fields. It requires at least one
+            // recognized field.
             const bool hasEnabled    = in.contains(QStringLiteral("enabled"));
             const bool hasRemovable  = in.contains(QStringLiteral("removable"));
             const bool hasVolume     = in.contains(QStringLiteral("volume_label"));
             const bool hasExcluded   = in.contains(QStringLiteral("analytics_excluded"));
             if (!hasEnabled && !hasRemovable && !hasVolume && !hasExcluded)
                 return error(400, QStringLiteral("bad_request"),
-                             QStringLiteral("aucun champ modifiable (enabled, removable, "
+                             QStringLiteral("no editable fields (enabled, removable, "
                                             "volume_label, analytics_excluded)"));
             QJsonObject out;
             if (hasEnabled) {
                 if (!in.value(QStringLiteral("enabled")).isBool())
-                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`enabled` doit etre booleen"));
+                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`enabled` must be a boolean"));
                 if (!m_module->setFolderEnabled(id, in.value(QStringLiteral("enabled")).toBool(), &out))
-                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
             }
             if (hasRemovable || hasVolume) {
-                // removable et volume_label vont ensemble côté base : compléter le champ
-                // absent avec la valeur courante de la sélection pour ne rien écraser.
+                // The database updates removable and volume_label together. Use the
+                // current value for either field omitted from the request.
                 QJsonObject current;
                 for (const QJsonValue& v : m_module->listFolders())
                     if (v.toObject().value(QStringLiteral("id")).toInt() == id) { current = v.toObject(); break; }
                 if (current.isEmpty())
-                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
                 if (hasRemovable && !in.value(QStringLiteral("removable")).isBool())
-                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`removable` doit etre booleen"));
+                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`removable` must be a boolean"));
                 const bool removable = hasRemovable
                     ? in.value(QStringLiteral("removable")).toBool()
                     : (current.value(QStringLiteral("removable")).toInt() == 1);
@@ -550,28 +546,27 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
                     volumeLabel = vl.isNull() ? QVariant() : QVariant(vl.toString());
                 }
                 if (!m_module->setFolderMedia(id, removable, volumeLabel, &out))
-                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
             }
             if (hasExcluded) {
                 if (!in.value(QStringLiteral("analytics_excluded")).isBool())
-                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`analytics_excluded` doit etre booleen"));
+                    return error(400, QStringLiteral("bad_request"), QStringLiteral("`analytics_excluded` must be a boolean"));
                 if (!m_module->setFolderAnalyticsExcluded(id, in.value(QStringLiteral("analytics_excluded")).toBool(), &out))
-                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                    return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
             }
             return ok(out);
         }
         if (method == "DELETE") {
             if (!m_module->removeFolder(id))
-                return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 introuvable").arg(id));
+                return error(404, QStringLiteral("not_found"), QStringLiteral("selection %1 not found").arg(id));
             QJsonObject o; o["status"] = QStringLiteral("removed"); o["id"] = id;
             return ok(o);
         }
         return error(405, QStringLiteral("method_not_allowed"));
     }
 
-    // ---- /purge : suppression DÉFINITIVE de données (irréversible) ----
-    // Distincte du retrait doux d'un dossier (DELETE /folders/{id}, réversible). Efface
-    // vraiment des lignes selon une portée. Réservée à un choix explicite du client.
+    // ---- /purge permanently removes catalog rows within an explicit scope ----
+    // DELETE /folders/{id} instead performs a reversible soft removal.
     if (!seg.isEmpty() && seg[0] == QLatin1String("purge")) {
         if (seg.size() != 1)
             return error(404, QStringLiteral("not_found"), path);
@@ -581,9 +576,9 @@ PhotoApi::Result PhotoApi::handle(const QByteArray& method, const QString& path,
         const QString scope = in.value(QStringLiteral("scope")).toString();
         if (scope.isEmpty())
             return error(400, QStringLiteral("bad_request"),
-                         QStringLiteral("`scope` obligatoire (folder|year|camera|all)"));
-        // La valeur porte l'identifiant/critère ; ignorée pour scope=all. On la passe
-        // en QVariant : le module valide selon la portée (entier pour folder/year, etc.).
+                         QStringLiteral("`scope` is required (folder|year|camera|all)"));
+        // The value identifies what to purge and is ignored for scope=all.
+        // Pass it as a QVariant so the module can validate it for the scope.
         const QJsonValue v = in.value(QStringLiteral("value"));
         const QVariant value = v.isNull() ? QVariant() : v.toVariant();
         const QJsonObject result = m_module->purge(scope, value);

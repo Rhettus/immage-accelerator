@@ -20,13 +20,13 @@ namespace morfphoto {
 class ModuleRegistry;
 
 // -----------------------------------------------------------------------------
-// HttpServer : serveur HTTP/1.1 minimal, gerant GET *et* POST (avec corps).
+// HttpServer: minimal HTTP/1.1 server handling GET and POST (including request bodies).
 //
-// Routes fournies (a ADAPTER selon votre metier) :
-//   GET  /status        -> compatible morfBeacon (app, version, uptime, metrics)
+// Example routes (ADAPT to your domain):
+//   GET  /status        -> morfBeacon-compatible (app, version, uptime, metrics)
 //   GET  /healthz       -> { "status": "ok" }
-//   GET  /modules       -> etat de tous les modules
-//   GET  /modules/{id}  -> etat d'un module
+//   GET  /modules       -> status of all modules
+//   GET  /modules/{id}  -> status of one module
 // -----------------------------------------------------------------------------
 class HttpServer : public QObject {
     Q_OBJECT
