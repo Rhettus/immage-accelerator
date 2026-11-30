@@ -122,6 +122,44 @@ atomique. Utilisez les mêmes fichiers Compose qu’au déploiement :
 docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --force-recreate
 ```
 
+### Utiliser un certificat Let’s Encrypt sur un NAS privé
+
+Choisissez un nom d’hôte sous un domaine que vous contrôlez, par exemple
+`photos.example.net`. Configurez le DNS local ou celui du VPN pour que les
+ordinateurs qui exécutent Immage résolvent ce nom vers le NAS. Le défi DNS-01
+vérifie un enregistrement TXT public. Le NAS peut rester privé sans redirection
+de ports. [Documentation de Let’s Encrypt sur DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
+
+1. Installez [Certbot](https://certbot.eff.org/) sur le NAS ou sur un poste
+   d’administration. Demandez le certificat avec votre propre nom d’hôte.
+
+   ```sh
+   sudo certbot certonly --manual --preferred-challenges dns -d photos.example.net
+   ```
+
+2. Ajoutez dans votre zone DNS publique l’enregistrement TXT affiché par
+   Certbot pour `_acme-challenge.photos.example.net`. Attendez qu’il soit
+   visible dans le DNS public avant de continuer dans Certbot. Supprimez
+   l’enregistrement de validation après l’émission du certificat.
+3. Copiez le contenu de `fullchain.pem` et `privkey.pem` dans des fichiers
+   à accès restreint sur le NAS. Certbot affiche leurs chemins après
+   l’émission. Renseignez les chemins sur le NAS de `fullchain.pem` dans
+   `MORFPHOTO_TLS_CERT_FILE` et de `privkey.pem` dans
+   `MORFPHOTO_TLS_KEY_FILE`. Donnez à l’utilisateur du conteneur les droits
+   de lecture sur les deux fichiers. Laissez `MORFPHOTO_TLS_CA_FILE` vide.
+4. Démarrez le service avec la surcharge TLS ci-dessus. Depuis un ordinateur
+   qui exécute Immage, lancez `curl https://photos.example.net:8793/healthz`
+   avec votre nom d’hôte et votre port publié. Saisissez la même URL HTTPS
+   sans `/healthz` dans Immage et conservez votre clé d’API.
+
+Certbot s’exécute en dehors de morfPhoto. Pour renouveler un certificat manuel,
+relancez la même commande et effectuez la nouvelle validation TXT à la demande
+de Certbot. Remplacez les deux fichiers PEM et recréez le conteneur avec les
+mêmes surcharges Compose. Pour automatiser le renouvellement, utilisez le
+module DNS Certbot de votre fournisseur et un script de déploiement qui met
+à jour les fichiers du NAS et recrée le conteneur après chaque renouvellement
+réussi. [Modules DNS et scripts de renouvellement Certbot](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
+
 ## Cache facultatif des vignettes
 
 Pour stocker les vignettes sur le disque des photos, définir
