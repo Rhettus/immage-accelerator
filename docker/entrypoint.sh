@@ -7,6 +7,10 @@ set -eu
 if [ "$(id -u)" = "0" ]; then
     PUID="${PUID:-1000}"
     PGID="${PGID:-1000}"
+    if [ "$PUID" -eq 0 ]; then
+        echo "morfphoto-entrypoint: PUID must be a non-root UID" >&2
+        exit 1
+    fi
     if [ "$(stat -c %u:%g /data)" != "$PUID:$PGID" ]; then
         chown -R "$PUID:$PGID" /data
     fi
@@ -14,7 +18,33 @@ if [ "$(id -u)" = "0" ]; then
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$0" "$@"
 fi
 
-BASE_URL="http://127.0.0.1:8793"
+MORFPHOTO_BACKEND_PORT=8793
+if [ "${MORFPHOTO_TLS:-0}" = 1 ]; then
+    MORFPHOTO_BACKEND_PORT=8794
+    hostname="${MORFPHOTO_TLS_HOSTNAME:-}"
+    case "$hostname" in
+        ""|*[!A-Za-z0-9.-]*|[.-]*|*[.-]|*..*)
+            echo "morfphoto-entrypoint: set MORFPHOTO_TLS_HOSTNAME to the certificate's DNS hostname" >&2
+            exit 1
+            ;;
+    esac
+    for file in /run/morfphoto-tls/cert.pem /run/morfphoto-tls/key.pem; do
+        if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+            echo "morfphoto-entrypoint: $file must be readable by UID $(id -u)" >&2
+            exit 1
+        fi
+    done
+    if [ "${MORFPHOTO_TLS_CUSTOM_CA:-0}" = 1 ] && [ ! -r /run/morfphoto-tls/ca.pem ]; then
+        echo "morfphoto-entrypoint: the TLS CA bundle must be readable by UID $(id -u)" >&2
+        exit 1
+    fi
+    if ! caddy validate --config /etc/morfsystem/morfphoto/Caddyfile --adapter caddyfile; then
+        echo "morfphoto-entrypoint: check the mounted TLS certificate chain and matching private key" >&2
+        exit 1
+    fi
+fi
+export MORFPHOTO_BACKEND_PORT
+BASE_URL="http://127.0.0.1:$MORFPHOTO_BACKEND_PORT"
 MARKER="/data/.photos-registered"
 
 # Affiche le code HTTP. La cle passe par stdin : elle n'apparait jamais dans `ps`.
@@ -90,4 +120,7 @@ if [ -n "${MORFPHOTO_CLIP_DIR:-}" ]; then
     run_clip_worker &
 fi
 
+if [ "${MORFPHOTO_TLS:-0}" = 1 ]; then
+    exec python3 /usr/local/lib/morfphoto/supervise.py "$@" --loopback-http-port "$MORFPHOTO_BACKEND_PORT"
+fi
 exec "$@"

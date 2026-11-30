@@ -1,0 +1,10 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+https://{$MORFPHOTO_TLS_HOSTNAME}:8793 {
+	tls /run/morfphoto-tls/cert.pem /run/morfphoto-tls/key.pem
+	reverse_proxy 127.0.0.1:8794
+}

@@ -81,6 +81,46 @@ If you set an API key, add it to API requests:
 curl -H "Authorization: Bearer YOUR_KEY" http://127.0.0.1:8793/api/v1/photos/summary
 ```
 
+## Optional HTTPS
+
+Copy [`docker-compose.tls.yml`](../../docker-compose.tls.yml) into the deployment
+directory. With an image that includes Caddy, this override serves HTTPS on the
+published port (8793 by default) and keeps the morfPhoto backend on container
+loopback. You can combine it with the thumbnail and CLIP overrides.
+
+Set these values in `.env`:
+
+| Setting | Description |
+|---------|-------------|
+| `MORFPHOTO_TLS_HOSTNAME` | DNS hostname covered by the certificate and used by Immage. |
+| `MORFPHOTO_TLS_CERT_FILE` | Absolute host path to the PEM certificate chain, leaf certificate first. |
+| `MORFPHOTO_TLS_KEY_FILE` | Absolute host path to the matching unencrypted PEM private key. |
+| `MORFPHOTO_TLS_CA_FILE` | Optional absolute host path to a PEM CA bundle for the health check when using a private CA. By default the probe uses the image's system trust store. |
+
+Compose mounts the files read-only. Grant the configured `PUID` and `PGID`
+read access while keeping the private key restricted. Include the TLS override
+in your Compose commands:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.tls.yml ps
+curl https://photos.example.com:8793/healthz
+```
+
+Use `--cacert /path/to/ca.pem` for the curl check if your CA is private.
+In Immage, set the Accelerator URL to `https://photos.example.com:8793`
+with your hostname and published port, and keep the existing bearer key.
+For a private CA, install the CA in the system trust store on each Immage
+computer as well.
+
+You manage certificate renewal. After replacing the files, recreate the
+container to reload them, including files replaced by atomic rename. Use the
+same set of Compose files as for deployment:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --force-recreate
+```
+
 ## Optional thumbnail cache
 
 Keep the preview cache on the photo storage disk by setting

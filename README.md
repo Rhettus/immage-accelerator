@@ -239,7 +239,8 @@ your settings.)
 ## Run with Docker
 
 A ready-made image with every dependency included is available for `linux/amd64` and `linux/arm64`. See the
-[Docker deployment guide](docs/en/DOCKER.md).
+[Docker deployment guide](docs/en/DOCKER.md). Enable HTTPS on the
+published port with the optional [TLS override](docs/en/DOCKER.md#optional-https).
 
 ## License
 

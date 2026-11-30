@@ -32,6 +32,7 @@ def fingerprint(path, size, mtime):
 
 class PhotoApi:
     def __init__(self, key):
+        self.port = int(os.environ.get("MORFPHOTO_BACKEND_PORT", "8793"))
         self.headers = {
             "Accept-Encoding": "gzip",
             "Connection": "keep-alive",
@@ -54,7 +55,7 @@ class PhotoApi:
             conn = getattr(self._local, "conn", None)
             reused = conn is not None
             if conn is None:
-                conn = http.client.HTTPConnection("127.0.0.1", 8793, timeout=30)
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
                 self._local.conn = conn
             try:
                 conn.request("GET", path, headers=self.headers)
@@ -71,7 +72,9 @@ class PhotoApi:
                     else:
                         if len(err_body) > 65536 or "close" in connection_hdr.lower() or resp.will_close:
                             self._close_conn()
-                    raise HTTPError("http://127.0.0.1:8793" + path, status, reason, headers, None)
+                    raise HTTPError(
+                        f"http://127.0.0.1:{self.port}{path}", status, reason, headers, None
+                    )
                 body = resp.read(maximum + 1)
             except HTTPError:
                 raise

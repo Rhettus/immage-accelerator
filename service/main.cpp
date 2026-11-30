@@ -113,6 +113,10 @@ int main(int argc, char** argv) {
         QStringLiteral("Fichier de configuration JSON."), QStringLiteral("chemin"));
     QCommandLineOption listOpt("list-types",
         QStringLiteral("Liste les types de modules disponibles puis quitte."));
+    QCommandLineOption loopbackOpt("loopback-http-port",
+        QStringLiteral("Ecouter uniquement sur 127.0.0.1 au port indique."),
+        QStringLiteral("port"));
+    parser.addOption(loopbackOpt);
     parser.addOption(configOpt);
     parser.addOption(listOpt);
     parser.process(app);
@@ -154,6 +158,18 @@ int main(int argc, char** argv) {
             out() << "Surcharges appliquees : " << overridePath << '\n';
         }
         config = ServiceConfig::fromJson(base);
+    }
+
+    // Appliquer apres les surcharges persistantes pour conserver l'isolation du proxy.
+    if (parser.isSet(loopbackOpt)) {
+        bool valid = false;
+        const quint16 port = parser.value(loopbackOpt).toUShort(&valid);
+        if (!valid || port == 0) {
+            err() << "Port invalide pour --loopback-http-port (1-65535).\n";
+            return 2;
+        }
+        config.httpPort = port;
+        config.bindAddress = QStringLiteral("127.0.0.1");
     }
 
     morfphoto::Service service(config);

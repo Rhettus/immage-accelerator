@@ -81,6 +81,47 @@ Si vous avez défini une clé d'API, ajoutez-la aux requêtes :
 curl -H "Authorization: Bearer VOTRE_CLE" http://127.0.0.1:8793/api/v1/photos/summary
 ```
 
+## HTTPS facultatif
+
+Copiez [`docker-compose.tls.yml`](../../docker-compose.tls.yml) dans le dossier
+de déploiement. Avec une image qui inclut Caddy, cette surcharge active HTTPS
+sur le port publié (8793 par défaut) et limite l’accès direct à morfPhoto à
+l’interface de bouclage du conteneur. Elle est compatible avec les surcharges
+pour les vignettes et CLIP.
+
+Ajoutez ces valeurs dans `.env` :
+
+| Variable | Description |
+|----------|-------------|
+| `MORFPHOTO_TLS_HOSTNAME` | Nom DNS couvert par le certificat et utilisé par Immage. |
+| `MORFPHOTO_TLS_CERT_FILE` | Chemin absolu sur l’hôte de la chaîne de certificats PEM, certificat du serveur en premier. |
+| `MORFPHOTO_TLS_KEY_FILE` | Chemin absolu sur l’hôte de la clé privée PEM correspondante, sans chiffrement. |
+| `MORFPHOTO_TLS_CA_FILE` | Chemin absolu facultatif d’un fichier PEM d’autorités de certification pour le contrôle d’intégrité avec une CA privée. Par défaut, le contrôle utilise le magasin de confiance de l’image. |
+
+Compose monte les fichiers en lecture seule. Donnez les droits de lecture aux
+`PUID` et `PGID` configurés en préservant la confidentialité de la clé privée.
+Ajoutez la surcharge TLS à vos commandes Compose :
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.tls.yml ps
+curl https://photos.example.com:8793/healthz
+```
+
+Pour une CA privée, utilisez `--cacert /chemin/vers/ca.pem` avec curl. Dans
+Immage, réglez l’URL de l’accélérateur sur `https://photos.example.com:8793`
+avec votre nom d’hôte et votre port, et conservez la clé Bearer existante.
+Installez également la CA privée dans le magasin de confiance du système sur
+chaque ordinateur qui exécute Immage.
+
+Vous gérez le renouvellement du certificat. Après le remplacement des fichiers,
+recréez le conteneur pour les recharger, y compris après un remplacement
+atomique. Utilisez les mêmes fichiers Compose qu’au déploiement :
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --force-recreate
+```
+
 ## Cache facultatif des vignettes
 
 Pour stocker les vignettes sur le disque des photos, définir

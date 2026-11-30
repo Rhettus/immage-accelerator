@@ -16,7 +16,7 @@ FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libqt6core6t64 libqt6gui6 libqt6network6 libqt6sql6 libqt6sql6-sqlite libqt6concurrent6 \
-        libimage-exiftool-perl curl ca-certificates tini \
+        libimage-exiftool-perl curl ca-certificates tini caddy \
     && rm -rf /var/lib/apt/lists/*
 COPY docker/clip/requirements.txt /tmp/clip-requirements.txt
 RUN apt-get update \
@@ -28,6 +28,8 @@ COPY docker/clip/*.py /opt/morfphoto-clip/
 COPY --from=build /build/service/morfphoto /usr/local/bin/morfphoto
 COPY docker/morfphoto.json /etc/morfsystem/morfphoto/morfphoto.json
 COPY docker/entrypoint.sh /usr/local/bin/morfphoto-entrypoint
+COPY docker/healthcheck.sh docker/supervise.py /usr/local/lib/morfphoto/
+COPY docker/Caddyfile /etc/morfsystem/morfphoto/Caddyfile
 RUN chmod 0755 /usr/local/bin/morfphoto-entrypoint && mkdir -p /data /photos
 
 # Paths::stateDir lit cette variable : la base vit sur le volume, sans changer le code.
@@ -35,7 +37,7 @@ ENV STATE_DIRECTORY=/data
 VOLUME /data
 EXPOSE 8793
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-    CMD curl -fsS http://127.0.0.1:8793/healthz >/dev/null || exit 1
+    CMD ["/bin/sh", "/usr/local/lib/morfphoto/healthcheck.sh"]
 
 # tini en PID 1 : le service ne gere pas SIGTERM, qu'un PID 1 ignorerait sinon.
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/morfphoto-entrypoint"]

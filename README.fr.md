@@ -208,7 +208,8 @@ vos réglages.)
 ## Lancer avec Docker
 
 Une image prête à l'emploi, toutes dépendances incluses, est disponible pour `linux/amd64` et `linux/arm64`.
-Voir le [guide de déploiement Docker](docs/fr/DOCKER.md).
+Voir le [guide de déploiement Docker](docs/fr/DOCKER.md). Activez HTTPS sur le
+port publié avec la [surcharge TLS facultative](docs/fr/DOCKER.md#https-facultatif).
 
 ## Licence
 

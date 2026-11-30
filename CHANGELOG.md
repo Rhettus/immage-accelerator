@@ -7,6 +7,9 @@ et du [versionnage sémantique](https://semver.org/lang/fr/).
 
 ### Added
 
+- Enable HTTPS in Docker with the optional Caddy override and your own certificate
+  and key. The morfPhoto API stays on container loopback in TLS mode.
+
 - Serve larger thumbnail variants on demand for visible Justified tiles.
   The variants use separate cache entries for 800, 1600 and 2400 pixel long edges.
 

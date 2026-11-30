@@ -1,0 +1,25 @@
+services:
+  morfphoto:
+    environment:
+      MORFPHOTO_TLS: "1"
+      MORFPHOTO_TLS_HOSTNAME: ${MORFPHOTO_TLS_HOSTNAME:?Set MORFPHOTO_TLS_HOSTNAME in .env}
+      MORFPHOTO_TLS_CUSTOM_CA: ${MORFPHOTO_TLS_CA_FILE:+1}
+    volumes:
+      - type: bind
+        source: ${MORFPHOTO_TLS_CERT_FILE:?Set MORFPHOTO_TLS_CERT_FILE in .env}
+        target: /run/morfphoto-tls/cert.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MORFPHOTO_TLS_KEY_FILE:?Set MORFPHOTO_TLS_KEY_FILE in .env}
+        target: /run/morfphoto-tls/key.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MORFPHOTO_TLS_CA_FILE:-${MORFPHOTO_TLS_CERT_FILE}}
+        target: /run/morfphoto-tls/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
