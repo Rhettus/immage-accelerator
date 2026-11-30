@@ -11,17 +11,17 @@ and `linux/arm64`, including most NAS devices.
 ## 1. Get the files
 
 For a fresh deployment, download the Compose file and environment template from the
-`v0.16.0` source tag. Set the image explicitly in `.env` to pin the deployment to that release.
+`v0.16.1` source tag. Set the image explicitly in `.env` to pin the deployment to that release.
 
 ```sh
 mkdir immage-accelerator && cd immage-accelerator
-curl -fLO https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.0/docker-compose.yml
-curl -fLo .env.example https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.0/.env.example
+curl -fLO https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.1/docker-compose.yml
+curl -fLo .env.example https://raw.githubusercontent.com/Rhettus/immage-accelerator/v0.16.1/.env.example
 cp .env.example .env
-printf '\nMORFPHOTO_IMAGE=ghcr.io/rhettus/immage-accelerator:0.16.0\n' >> .env
+printf '\nMORFPHOTO_IMAGE=ghcr.io/rhettus/immage-accelerator:0.16.1\n' >> .env
 ```
 
-The image is `ghcr.io/rhettus/immage-accelerator:0.16.0`. The Compose default is `latest`; the `.env` assignment above pins it. Keep the published
+The image is `ghcr.io/rhettus/immage-accelerator:0.16.1`. The versioned Compose file defaults to that same image tag. Keep the published
 port and API key private to your trusted network, or configure the TLS override.
 
 
@@ -187,10 +187,10 @@ The release keeps the existing Compose service name (`morfphoto`), container nam
 named volume (`morfphoto-data`), port, data path, and `MORFPHOTO_*` environment
 variables. These are legacy runtime identifiers and must remain unchanged so the
 existing index and Immage configuration continue to work. Update the Compose file
-from the `v0.16.0` source tag, or change its image setting to:
+from the `v0.16.1` source tag, or change its image setting to:
 
 ```yaml
-image: ghcr.io/rhettus/immage-accelerator:0.16.0
+image: ghcr.io/rhettus/immage-accelerator:0.16.1
 ```
 
 Back up the database first (see [Back up the database](#back-up-the-database)),

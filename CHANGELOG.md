@@ -3,7 +3,11 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.1]
+
+### Fixed
+
+- Start HTTPS with the Caddy version bundled in the Docker image.
 
 ### Changed
 
