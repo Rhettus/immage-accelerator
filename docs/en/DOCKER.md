@@ -3,6 +3,30 @@
 The image contains everything Immage Accelerator needs (Qt, the SQLite driver and ExifTool). It runs on `linux/amd64`
 and `linux/arm64`, including most NAS devices.
 
+## Quick install
+
+On the NAS, over SSH, download the setup wizard and run it. It checks Docker,
+asks a few questions, downloads the release files, starts the server and
+prints a connection code for Immage:
+
+```sh
+curl -fsSLO https://github.com/Rhettus/immage-accelerator/releases/latest/download/install.sh
+sh install.sh
+```
+
+To skip the download step, pipe it straight to the shell:
+`curl -fsSL https://github.com/Rhettus/immage-accelerator/releases/latest/download/install.sh | sh`.
+The wizard keeps your questions and defaults visible, and `--yes` accepts them all.
+
+To move an existing deployment to a newer release, run `sh install.sh upgrade`
+in the same folder. It keeps `.env`, the API key and the catalog volume. Run
+`sh install.sh help` for the other commands (`reconfigure`, `status`, `show-key`)
+and options.
+
+## Manual install
+
+The steps below set up the same deployment by hand.
+
 ## Requirements
 
 - Docker with the Compose plugin (`docker compose version` should print a version).

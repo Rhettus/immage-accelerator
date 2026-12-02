@@ -1,0 +1,48 @@
+# Immage Accelerator for Synology Container Manager.
+# Project > Create > paste this file. Nothing else is needed: no .env and no override files.
+# SPDX-License-Identifier: GPL-3.0-only
+
+services:
+  immage-accelerator:
+    # Pinned release. To follow new releases, change this to ...:latest and pull again.
+    image: ghcr.io/rhettus/immage-accelerator:0.18.0
+    restart: unless-stopped
+    ports:
+      - "8793:8793"   # change the first number if port 8793 is taken on the NAS
+    environment:
+      # Account the service runs as. Change these to the owner of your photo folder.
+      # The defaults are for the first DSM user (UID 1026, group users GID 100); if
+      # unsure, check the UID with `id <user>` over SSH, or look at the owner in
+      # File Station's permissions. The folders below must be writable by this account.
+      PUID: "1026"    # change this
+      PGID: "100"     # change this
+      # Generate a key on first start, kept in ./data/api-key. The key is printed in the
+      # container log as an Immage connection code.
+      MORFPHOTO_API_KEY: generate
+      # Optional: the address Immage uses to reach this NAS, for the connection code.
+      # Example: http://192.168.1.20:8793. Leave empty to paste only the key in Immage.
+      MORFPHOTO_PUBLIC_URL: ""   # change this
+      # Thumbnail cache (on by default).
+      MORFPHOTO_THUMBNAIL_CACHE_DIR: /thumbnail-cache
+      MORFPHOTO_THUMBNAIL_WORKERS: "4"
+      # CLIP Smart Search (on by default). The first start downloads about 608 MB
+      # of model files into ./clip in the background.
+      MORFPHOTO_CLIP_DIR: /clip
+      MORFPHOTO_CLIP_DOWNLOAD: "1"
+      MORFPHOTO_CLIP_THREADS: "1"
+      MORFPHOTO_CLIP_BATCH_SIZE: "8"
+      MORFPHOTO_CLIP_VISION_INT8: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      MORFPHOTO_EXIF_WORKERS: "2"
+      MORFPHOTO_HTTP_DEBUG: "0"
+    volumes:
+      # Your photo folder, mounted read-only. Change the left side to your share.
+      - /volume1/photo:/photos:ro   # change this
+      # Catalog and API key. Created next to this file.
+      - ./data:/data
+      # Thumbnail cache, shared with Immage clients.
+      - ./thumbnails:/thumbnail-cache
+      # CLIP model and embedding index. Remove this line and MORFPHOTO_CLIP_DIR to turn CLIP off.
+      - ./clip:/clip

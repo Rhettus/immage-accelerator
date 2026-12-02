@@ -3,6 +3,28 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `install.sh` setup wizard at the repository root. Run `sh install.sh` on the
+  NAS over SSH to check Docker, choose the photo folder, port, thumbnail cache,
+  CLIP Smart Search and HTTPS, download the release files, start the server and
+  print a connection code for Immage. `sh install.sh upgrade`, `reconfigure`,
+  `status`, `show-key` and `help` manage an existing deployment; `--yes` accepts
+  the defaults. It writes `MORFPHOTO_PUBLIC_URL`, so the container log shows
+  the same connection code.
+- Synology Container Manager and Unraid templates in `templates/`, with the
+  thumbnail cache and CLIP Smart Search on. Each release attaches `install.sh`
+  and the templates.
+- `MORFPHOTO_API_KEY=generate` creates a key on first start, keeps it in
+  `/data/api-key`, and prints an Immage connection code in the container log
+  (with the address from `MORFPHOTO_PUBLIC_URL`).
+- `MORFPHOTO_CLIP_DOWNLOAD=1` downloads and checks the pinned CLIP model in the
+  background on first start.
+- The container takes ownership of the top of the thumbnail and CLIP folders
+  for `PUID`/`PGID`, and warns when one is not writable.
+
 ## [0.17.1]
 
 ### Fixed

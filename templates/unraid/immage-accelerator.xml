@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<!-- Immage Accelerator: Unraid Community Applications template. SPDX-License-Identifier: GPL-3.0-only -->
+<Container version="2">
+  <Name>immage-accelerator</Name>
+  <Repository>ghcr.io/rhettus/immage-accelerator:0.18.0</Repository>
+  <Registry>https://github.com/Rhettus/immage-accelerator/pkgs/container/immage-accelerator</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Rhettus/immage-accelerator/issues</Support>
+  <Project>https://github.com/Rhettus/immage-accelerator</Project>
+  <Overview>Immage Accelerator serves a catalog of your photo share to Immage, the raw photo editor. It indexes metadata once for every client, and can cache thumbnails and run optional CLIP Smart Search on the server.
+
+Set the photo share to your photo folder (read-only). Start the container, then open its log and copy the "Immage Accelerator connection code" line into Immage under Preferences, Immage Accelerator, Paste connection.
+
+The first start with CLIP enabled downloads about 608 MB of model files in the background. Remove the /clip path and MORFPHOTO_CLIP_DIR to turn CLIP off.</Overview>
+  <Category>Photos:</Category>
+  <WebUI/>
+  <TemplateURL/>
+  <Icon/>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <Config Name="Web port" Target="8793" Default="8793" Mode="tcp" Description="Port Immage connects to. Keep 8793 unless it is taken." Type="Port" Display="always" Required="true" Mask="false">8793</Config>
+  <Config Name="Photos" Target="/photos" Default="/mnt/user/photos/" Mode="ro" Description="Your photo folder, mounted read-only. Must be readable by PUID." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/photos/</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/immage-accelerator/data" Mode="rw" Description="Catalog database and the generated API key (api-key)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/immage-accelerator/data</Config>
+  <Config Name="Thumbnail cache" Target="/thumbnail-cache" Default="/mnt/user/appdata/immage-accelerator/thumbnail-cache" Mode="rw" Description="Shared thumbnail cache. Remove this path and MORFPHOTO_THUMBNAIL_CACHE_DIR to turn it off." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/immage-accelerator/thumbnail-cache</Config>
+  <Config Name="CLIP model" Target="/clip" Default="/mnt/user/appdata/immage-accelerator/clip" Mode="rw" Description="CLIP model files and embedding index (about 608 MB). Remove this path and MORFPHOTO_CLIP_DIR to turn CLIP Smart Search off." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/immage-accelerator/clip</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID the service runs as. 99 is nobody, which can read most Unraid shares. It must be able to write the data, thumbnail and CLIP folders." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID the service runs as. 100 is users." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+  <Config Name="API key" Target="MORFPHOTO_API_KEY" Default="generate" Mode="" Description="generate creates a key on first start and keeps it in the data folder; the connection code in the log includes it. Leave empty for no key (not recommended)." Type="Variable" Display="always" Required="false" Mask="true">generate</Config>
+  <Config Name="Public URL" Target="MORFPHOTO_PUBLIC_URL" Default="" Mode="" Description="Address Immage uses to reach this server, for the connection code in the log. Example: http://tower.local:8793. Leave empty to paste only the key in Immage." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="CLIP download" Target="MORFPHOTO_CLIP_DOWNLOAD" Default="1" Mode="" Description="1 downloads the CLIP model files on first start when they are missing. 0 turns the download off." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+  <Config Name="CLIP directory" Target="MORFPHOTO_CLIP_DIR" Default="/clip" Mode="" Description="Container path of the CLIP folder. Set to empty to turn CLIP off, together with removing the CLIP model path." Type="Variable" Display="advanced" Required="false" Mask="false">/clip</Config>
+  <Config Name="Thumbnail directory" Target="MORFPHOTO_THUMBNAIL_CACHE_DIR" Default="/thumbnail-cache" Mode="" Description="Container path of the thumbnail cache. Set to empty to turn the cache off, together with removing its path." Type="Variable" Display="advanced" Required="false" Mask="false">/thumbnail-cache</Config>
+  <Config Name="Exif workers" Target="MORFPHOTO_EXIF_WORKERS" Default="2" Mode="" Description="Concurrent ExifTool readers (1 to 4)." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+</Container>

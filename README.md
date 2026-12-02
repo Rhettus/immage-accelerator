@@ -243,6 +243,40 @@ your settings.)
 
 ## Run with Docker
 
+### Quick install
+
+On the NAS, over SSH, download the setup wizard and run it. It checks Docker,
+asks a few questions, downloads the release files, starts the server and
+prints a connection code for Immage:
+
+```sh
+curl -fsSLO https://github.com/Rhettus/immage-accelerator/releases/latest/download/install.sh
+sh install.sh
+```
+
+To skip the download step, pipe it straight to the shell:
+`curl -fsSL https://github.com/Rhettus/immage-accelerator/releases/latest/download/install.sh | sh`.
+The wizard keeps your questions and defaults visible, and `--yes` accepts them all.
+
+To move an existing deployment to a newer release, run `sh install.sh upgrade`
+in the same folder. It keeps `.env`, the API key and the catalog volume. Run
+`sh install.sh help` for the other commands (`reconfigure`, `status`, `show-key`)
+and options.
+
+### Synology and Unraid
+
+To install without SSH, use a template from [`templates/`](templates/README.md):
+paste `templates/synology/docker-compose.yml` into Container Manager → Project →
+Create, or add `templates/unraid/immage-accelerator.xml` as an Unraid container
+template. Set the photo folder and `MORFPHOTO_PUBLIC_URL`. The key is generated
+on the first start, and the container log prints a connection code to paste in
+Immage under Preferences → Immage Accelerator → Paste connection. The thumbnail
+cache and CLIP Smart Search are on; the first start downloads about 608 MB of
+CLIP model files in the background. Anyone who can read the container log can
+see the key.
+
+### Manual install
+
 The published image is `ghcr.io/rhettus/immage-accelerator:0.17.1` for `linux/amd64` and `linux/arm64`. See the
 [Docker deployment guide](docs/en/DOCKER.md) for a fresh install, migration from morfPhoto, and rollback instructions. Enable HTTPS on the
 published port with the optional [TLS override](docs/en/DOCKER.md#optional-https).
