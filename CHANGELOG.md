@@ -3,6 +3,19 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `POST /api/v1/search/semantic` accepts a 512-float `vector` instead of `text`
+  (exactly one of the two) and an optional `exclude_path` that drops one photo
+  from the results, with text or a vector.
+- `POST /api/v1/search/embedding` returns a photo's stored CLIP embedding with
+  its `model_revision` and `embedding_version`; `seed-not-indexed` (404 not in
+  catalog, 409 no current embedding) when it cannot.
+- The `clip` object of `GET /api/v1/index/status` reports
+  `semantic_vector: true` and `model_revision`.
+
 ## [0.16.1]
 
 ### Fixed

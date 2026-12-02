@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO_ROOT / "docker" / "clip"))
 
 from backfill import PhotoFailure, PhotoStalled, fingerprint, pass_catalog  # noqa: E402
 from index import EmbeddingIndex, parse_revision  # noqa: E402
-from search import SemanticSearch  # noqa: E402
+from search import SeedNotIndexed, SemanticSearch  # noqa: E402
 
 
 # Exact SQLite schema from include/morfphoto/PhotoSchema.h (v1..v8)
@@ -674,6 +674,81 @@ class TestSemanticSearch(unittest.TestCase):
         req = {"text": "test", "folder_path": folder, "recursive": recursive, "filters": filters or {}, **extra}
         res = self.searcher.search(req)
         return [item["photo"]["id"] for item in res["items"]], res
+
+    def _stored(self, pid):
+        return [float(x) for x in self.idx._vectors[self.idx._id_to_slot[pid]]]
+
+    def test_vector_ranks_like_stored_vector_and_excludes_path(self):
+        vec = self._stored(1)
+        base = {"folder_path": "/photos", "recursive": True}
+        res = self.searcher.search({**base, "vector": vec})
+        self.assertEqual([i["photo"]["id"] for i in res["items"]], [1, 2, 3, 6])
+        # Unnormalized input is scaled the same way as text vectors.
+        scaled = self.searcher.search({**base, "vector": [x * 7 for x in vec]})
+        self.assertEqual(scaled["items"], res["items"])
+        res = self.searcher.search({**base, "vector": vec, "exclude_path": "/photos/a.jpg"})
+        self.assertEqual([i["photo"]["id"] for i in res["items"]], [2, 3, 6])
+        self.assertEqual(res["eligible"], 3)
+        # Excluding with text works too, and an unknown path drops nothing.
+        res = self.searcher.search({**base, "text": "t", "exclude_path": "/photos/a.jpg"})
+        self.assertNotIn(1, [i["photo"]["id"] for i in res["items"]])
+        self.assertEqual(res["eligible"], 3)
+        res = self.searcher.search({**base, "text": "t", "exclude_path": "/nope.jpg"})
+        self.assertEqual(res["eligible"], 4)
+
+    def test_invalid_queries_rejected(self):
+        good = self._stored(1)
+        base = {"folder_path": "/photos"}
+        nan = list(good)
+        nan[3] = float("nan")
+        inf = list(good)
+        inf[3] = float("inf")
+        for req in ({}, {"text": ""}, {"text": "  "}, {"text": "x", "vector": good},
+                    {"vector": good[:-1]}, {"vector": good + [0.0]}, {"vector": nan},
+                    {"vector": inf}, {"vector": [0.0] * 512}, {"vector": "abc"},
+                    {"vector": ["a"] * 512}, {"vector": [True] * 512},
+                    {"text": "x", "exclude_path": 5}, {"text": "x", "exclude_path": "rel.jpg"}):
+            with self.assertRaises(ValueError, msg=str(req)[:60]):
+                self.searcher.search({**base, **req})
+
+    def test_cursor_signature_depends_on_vector_text_and_exclude(self):
+        base = {"folder_path": "/photos", "recursive": True, "size": 1}
+        sig = lambda r: json.loads(self.searcher.search({**base, **r})["next"])[0]
+        a, e = self._stored(1), self._stored(5)
+        self.assertNotEqual(sig({"vector": a}), sig({"vector": e}))
+        self.assertNotEqual(sig({"vector": a}), sig({"text": "test"}))
+        self.assertNotEqual(sig({"text": "test"}),
+                            sig({"text": "test", "exclude_path": "/photos/a.jpg"}))
+        seeded = self.searcher.search({**base, "vector": a, "exclude_path": "/photos/a.jpg"})
+        with self.assertRaises(ValueError):
+            self.searcher.search({**base, "text": "test", "next": seeded["next"]})
+        with self.assertRaises(ValueError):
+            self.searcher.search({**base, "vector": a, "next": seeded["next"]})
+        page2 = self.searcher.search({**base, "vector": a, "exclude_path": "/photos/a.jpg",
+                                      "next": seeded["next"]})
+        self.assertEqual(page2["items"][0]["photo"]["id"], 3)
+
+    def test_embedding_returns_stored_vector(self):
+        res = self.searcher.embedding({"path": "/photos/a.jpg"})
+        self.assertEqual(res["vector"], self._stored(1))
+        self.assertEqual(len(res["vector"]), 512)
+        self.assertEqual(res["embedding_version"], "rev1:v1")
+
+    def test_embedding_not_in_catalog_or_missing(self):
+        for path in ("/photos/nope.jpg", "/photos/g.jpg"):
+            with self.assertRaises(SeedNotIndexed) as ctx:
+                self.searcher.embedding({"path": path})
+            self.assertEqual(ctx.exception.status, 404)
+            self.assertEqual(str(ctx.exception), "seed-not-indexed: photo not in catalog")
+        with self.assertRaises(ValueError):
+            self.searcher.embedding({"path": 5})
+
+    def test_embedding_without_current_embedding(self):
+        self.idx.prune({2, 3, 4, 5, 6, 7, 8})
+        with self.assertRaises(SeedNotIndexed) as ctx:
+            self.searcher.embedding({"path": "/photos/a.jpg"})
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(str(ctx.exception), "seed-not-indexed: photo has no current embedding")
 
     def test_folder_and_recursive(self):
         ids, _ = self._ids("/photos", recursive=False)

@@ -266,6 +266,29 @@ response for progress. Authenticated clients can query originals with
 `POST /api/v1/search/semantic`, passing `text`, `folder_path`, and optionally
 `recursive`, `filters`, `size`, and the previous response's `next` cursor.
 
+Send exactly one query: a non-empty `text`, or a `vector` (a JSON array of 512
+floats, the CLIP embedding of an image or text from the same model). A vector
+must have 512 finite values and a non-zero norm; it is L2-normalized before
+ranking, like text queries. Anything else returns 400
+`invalid_semantic_query`. The optional `exclude_path` (an absolute server path,
+in the same path space as `folder_path`) removes that photo from the results
+and from `eligible`; it works with text or a vector, for example to leave the
+photo itself out of a "more like this" search. Cursors are tied to the query,
+including the vector and `exclude_path`, and are refused for any other.
+
+`POST /api/v1/search/embedding` with `{"path": "<absolute server path>"}`
+returns a photo's stored embedding as `{"vector": [...], "model_revision": "...",
+"embedding_version": "..."}`, so a client can use it as a `vector` query or
+compare it with its own index (scores are comparable between clients using the
+same `model_revision`). It needs the same authentication as semantic search and
+never computes an embedding on request. A path that is not in the catalog or not
+present returns 404 and a photo with no current embedding yet returns 409; both
+bodies are `{"error":"seed-not-indexed","message":"..."}`.
+
+Clients can detect both from the `clip` object of `GET /api/v1/index/status`:
+`clip.semantic_vector` is `true` and `clip.model_revision` names the model
+revision.
+
 Grid thumbnails fit within 400 × 400 pixels. Immage Accelerator prefers a larger
 embedded camera preview when the small thumbnail cannot fill that size, keeps
 the aspect ratio, and never enlarges smaller previews. After an upgrade,

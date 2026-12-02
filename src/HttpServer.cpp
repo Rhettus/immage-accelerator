@@ -236,7 +236,7 @@ void HttpServer::onSocketReadyRead(QTcpSocket* sock) {
             route = "catalog";
         else if (logPath.startsWith("/api/v1/thumbnail"))
             route = "thumbnail";
-        else if (logPath == "/api/v1/search/semantic")
+        else if (logPath == "/api/v1/search/semantic" || logPath == "/api/v1/search/embedding")
             route = "semantic";
         else if (logPath == "/api/v1/index/status")
             route = "index-status";
@@ -289,7 +289,8 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
         return;
     }
 
-    if (path == "/api/v1/search/semantic") {
+    if (path == "/api/v1/search/semantic" || path == "/api/v1/search/embedding") {
+        const bool embedding = path == "/api/v1/search/embedding";
         if (method != "POST") {
             reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
             return;
@@ -308,7 +309,8 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
             if (!released->exchange(true))
                 --m_semanticRequests;
         };
-        QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1:8794/search")));
+        QNetworkRequest request(QUrl(embedding ? QStringLiteral("http://127.0.0.1:8794/embedding")
+                                          : QStringLiteral("http://127.0.0.1:8794/search")));
         request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         request.setTransferTimeout(20000);
         auto* result = m_proxyManager->post(request, body);

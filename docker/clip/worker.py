@@ -17,8 +17,8 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 from backfill import PhotoApi, pass_catalog
 from index import EmbeddingIndex
-from model import EMBEDDING_VERSION, TextModel
-from search import SemanticSearch
+from model import EMBEDDING_VERSION, MODEL_REVISION, TextModel
+from search import SeedNotIndexed, SemanticSearch
 from vision_worker import VisionWorker
 
 
@@ -40,7 +40,9 @@ def main():
     catalog_wal = Path(str(catalog) + "-wal")
     key = os.environ.get("MORFPHOTO_API_KEY")
     api = PhotoApi(key)
-    status = {}
+    # Capability flags for clients: vector queries and the embedding endpoint,
+    # and the model revision whose vectors they may exchange.
+    status = {"semantic_vector": True, "model_revision": MODEL_REVISION}
     report_lock = Lock()
     last_report_time = 0.0
 
@@ -75,7 +77,7 @@ def main():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             nonlocal active_searches
-            if self.path != "/search":
+            if self.path not in ("/search", "/embedding"):
                 self.send_error(404)
                 return
             with search_lock:
@@ -86,8 +88,16 @@ def main():
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 131072:
                     raise ValueError("Invalid request length")
-                result = search.search(json.loads(self.rfile.read(length)))
+                request = json.loads(self.rfile.read(length))
+                if self.path == "/embedding":
+                    result = search.embedding(request)
+                    result["model_revision"] = MODEL_REVISION
+                else:
+                    result = search.search(request)
                 status = 200
+            except SeedNotIndexed as error:
+                status, result = error.status, {"error": "seed-not-indexed",
+                                                "message": str(error)}
             except (ValueError, KeyError, TypeError):
                 status, result = 400, {"error": "invalid_semantic_query"}
             except (sqlite3.Error, URLError, TimeoutError) as error:

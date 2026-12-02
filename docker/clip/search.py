@@ -11,6 +11,10 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
+
+from index import EMBEDDING_DIM
+
 _LIBRARY_FILE_FILTERS = ("kind", "camera", "body", "iso", "aperture", "focal", "shutter")
 
 
@@ -170,6 +174,15 @@ def _build_where(folder, recursive, filters, has_files_fts=False):
     return " AND ".join(clauses), binds
 
 
+class SeedNotIndexed(Exception):
+    """The seed photo has no current embedding (or is not in the catalog)."""
+
+    def __init__(self, status, detail):
+        super().__init__(f"seed-not-indexed: {detail}")
+        self.status = status
+        self.detail = detail
+
+
 class SemanticSearch:
     _MAX_CACHE_ENTRIES = 4
 
@@ -266,14 +279,61 @@ class SemanticSearch:
             except sqlite3.Error:
                 pass
 
+    def embedding(self, request):
+        """Return a photo's stored version-0 embedding; never computes one."""
+        path = request.get("path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError("An absolute path is required")
+        db, _, _ = self._get_db()
+        row = db.execute(
+            "SELECT id, path, size, mtime FROM files WHERE path = ? AND state = 'present'",
+            (path,),
+        ).fetchone()
+        if row is None:
+            raise SeedNotIndexed(404, "photo not in catalog")
+        vector = self.index.vector_for(row[0], (row[1], row[2], row[3]))
+        if vector is None:
+            raise SeedNotIndexed(409, "photo has no current embedding")
+        return {"vector": [float(x) for x in vector],
+                "embedding_version": self.index.version}
+
+    def _query_vector(self, raw):
+        """Validate and L2-normalize a client-sent query vector."""
+        if (not isinstance(raw, list) or len(raw) != EMBEDDING_DIM
+                or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in raw)):
+            raise ValueError("Invalid query vector")
+        vec = np.asarray(raw, dtype=np.float64)
+        if not np.all(np.isfinite(vec)):
+            raise ValueError("Invalid query vector")
+        norm = float(np.linalg.norm(vec))
+        if not np.isfinite(norm) or norm == 0.0:
+            raise ValueError("Invalid query vector")
+        return (vec / norm).astype(np.float32)
+
+    def _path_id(self, path):
+        db, _, _ = self._get_db()
+        row = db.execute("SELECT id FROM files WHERE path = ?", (path,)).fetchone()
+        return row[0] if row else None
+
     def search(self, request):
         debug = os.environ.get("MORFPHOTO_HTTP_DEBUG") == "1"
         t0 = time.perf_counter() if debug else 0.0
 
-        text = request["text"]
+        text = request.get("text")
+        raw_vector = request.get("vector")
+        exclude = request.get("exclude_path")
         folder = request["folder_path"]
         recursive = request.get("recursive", False)
-        if not isinstance(text, str) or not isinstance(recursive, bool):
+        if not isinstance(recursive, bool):
+            raise ValueError("Invalid semantic query")
+        if exclude is not None and (not isinstance(exclude, str) or not exclude.startswith("/")):
+            raise ValueError("Invalid exclude_path")
+        if (text is None) == (raw_vector is None):
+            raise ValueError("Exactly one of text or vector is required")
+        query = None
+        if raw_vector is not None:
+            query = self._query_vector(raw_vector)
+        elif not isinstance(text, str) or text.strip() == "":
             raise ValueError("Invalid semantic query")
         limit = request.get("size", 100)
         if not isinstance(folder, str) or not folder.startswith("/"):
@@ -296,9 +356,12 @@ class SemanticSearch:
         params = {**filters, "folder_path": folder,
                   "recursive": "true" if recursive else "false",
                   "edited": "unedited", "page_size": 250}
-        signature = hashlib.sha256(json.dumps(
-            [text, params, self.index.version], sort_keys=True
-        ).encode()).hexdigest()
+        # The query kind (text, or the hash of the normalized vector) and the
+        # excluded path join the signature so cursors never mix across queries.
+        query_part = (["vector", hashlib.sha256(query.tobytes()).hexdigest()]
+                      if query is not None else ["text", text])
+        sig_parts = [query_part, params, self.index.version, {"exclude_path": exclude}]
+        signature = hashlib.sha256(json.dumps(sig_parts, sort_keys=True).encode()).hexdigest()
         after = request.get("next")
         if after is not None:
             previous, score, photo_id = json.loads(after)
@@ -306,7 +369,11 @@ class SemanticSearch:
                 raise ValueError("Search cursor does not match the query")
             after = (float(score), int(photo_id))
 
-        if debug:
+        exclude_id = self._path_id(exclude) if exclude is not None else None
+        text_ms = 0.0
+        if query is not None:
+            pass
+        elif debug:
             t_text0 = time.perf_counter()
             query = self.model.text(text)
             text_ms = (time.perf_counter() - t_text0) * 1000.0
@@ -330,11 +397,15 @@ class SemanticSearch:
             t_sql0 = time.perf_counter()
             candidates, cache_hit = self._load_candidates(sql, binds, track_hit=True)
             sql_ms = (time.perf_counter() - t_sql0) * 1000.0
+            if exclude_id in candidates:
+                candidates = {k: v for k, v in candidates.items() if k != exclude_id}
             t_rank0 = time.perf_counter()
             ranked, indexed = self.index.rank(query, candidates, limit, after)
             rank_ms = (time.perf_counter() - t_rank0) * 1000.0
         else:
             candidates = self._load_candidates(sql, binds)
+            if exclude_id in candidates:
+                candidates = {k: v for k, v in candidates.items() if k != exclude_id}
             ranked, indexed = self.index.rank(query, candidates, limit, after)
 
         items = []

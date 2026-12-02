@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+EMBEDDING_DIM = 512
+
 
 def parse_revision(fingerprint):
     """Parse a JSON fingerprint string into a (path, size, mtime) tuple."""
@@ -72,7 +74,7 @@ class EmbeddingIndex:
             capacity = max(1024, count)
             self._photo_ids = np.empty(capacity, dtype=np.int64)
             self._revisions = [None] * capacity
-            self._vectors = np.empty((capacity, 512), dtype=np.float32, order="C")
+            self._vectors = np.empty((capacity, EMBEDDING_DIM), dtype=np.float32, order="C")
             self._count = 0
 
             cursor = db.execute(
@@ -144,7 +146,7 @@ class EmbeddingIndex:
         new_capacity = capacity + max(1024, capacity // 4)
         new_ids = np.empty(new_capacity, dtype=np.int64)
         new_ids[:self._count] = self._photo_ids[:self._count]
-        new_vectors = np.empty((new_capacity, 512), dtype=np.float32, order="C")
+        new_vectors = np.empty((new_capacity, EMBEDDING_DIM), dtype=np.float32, order="C")
         new_vectors[:self._count] = self._vectors[:self._count]
         self._photo_ids = new_ids
         self._vectors = new_vectors
@@ -156,6 +158,16 @@ class EmbeddingIndex:
         with self._lock:
             slot = self._id_to_slot.get(photo_id)
             return slot is not None and self._revisions[slot] == rev
+
+    def vector_for(self, photo_id, rev):
+        """Return a copy of the stored vector when it matches the catalog revision, else None."""
+        if rev is None:
+            return None
+        with self._lock:
+            slot = self._id_to_slot.get(photo_id)
+            if slot is None or self._revisions[slot] != rev:
+                return None
+            return self._vectors[slot].copy()
 
     def is_failed(self, photo_id, rev):
         if rev is None:
