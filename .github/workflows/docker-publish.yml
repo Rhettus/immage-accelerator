@@ -57,6 +57,14 @@ jobs:
             echo "The default Compose image must use version $version." >&2
             exit 1
           fi
+          # The templates rely on features of the image they pin; a stale pin
+          # would treat MORFPHOTO_API_KEY=generate as a literal key.
+          for f in templates/synology/docker-compose.yml templates/unraid/immage-accelerator.xml; do
+            if ! grep -qF "ghcr.io/rhettus/immage-accelerator:$version" "$f"; then
+              echo "$f must pin version $version." >&2
+              exit 1
+            fi
+          done
 
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
