@@ -19,6 +19,8 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageIOHandler>
+#include <QImageWriter>
 #include <QDateTime>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -1296,6 +1298,40 @@ int main(int argc, char** argv) {
               "thumbnail: seek to the RAW JPEG, scale it and apply IFD0 orientation without ExifTool");
         CHECK(rawFile.resize(previewOffset + 2), "thumbnail: truncate RAW preview");
         CHECK(readThumbnail(rawFile.fileName()).isEmpty(), "thumbnail: reject a truncated RAW preview");
+
+        // Plain raster stills have no embedded preview, so their pixels are decoded.
+        const auto brightness = [](const QImage& image) {
+            return qGray(image.convertToFormat(QImage::Format_RGB32).pixel(image.width() / 2, image.height() / 2));
+        };
+        QImage alpha(600, 300, QImage::Format_ARGB32);
+        alpha.fill(Qt::transparent);
+        const QString pngPath = base + QStringLiteral("/alpha.png");
+        CHECK(alpha.save(pngPath, "PNG"), "thumbnail: write PNG fixture");
+        const QImage pngThumbnail = QImage::fromData(readThumbnail(pngPath), "JPEG");
+        CHECK(pngThumbnail.size() == QSize(400, 200) && brightness(pngThumbnail) > 240,
+              "thumbnail: decode a PNG and flatten transparency on white");
+        const QString bmpPath = base + QStringLiteral("/plain.bmp");
+        CHECK(original.save(bmpPath, "BMP"), "thumbnail: write BMP fixture");
+        CHECK(QImage::fromData(readThumbnail(bmpPath), "JPEG").size() == QSize(400, 300),
+              "thumbnail: decode a BMP");
+        CHECK(readThumbnail(base + QStringLiteral("/alpha.png")) == readThumbnail(pngPath),
+              "thumbnail: a raster thumbnail is stable across reads");
+
+        if (!QImageWriter::supportedImageFormats().contains("tiff")) {
+            std::printf("SKIP thumbnail: the Qt TIFF plugin (qt6-image-formats-plugins) is not installed\n");
+        } else {
+            QImage deep(1000, 600, QImage::Format_RGBX64);
+            deep.fill(QColor::fromRgba64(QRgba64::fromRgba64(0x8000, 0x8000, 0x8000, 0xffff)));
+            const QString tiffPath = base + QStringLiteral("/scan.tif");
+            QImageWriter tiff(tiffPath, "tiff");
+            tiff.setTransformation(QImageIOHandler::TransformationRotate90);
+            CHECK(tiff.write(deep), "thumbnail: write a 16-bit TIFF fixture");
+            const QImage tiffThumbnail = QImage::fromData(readThumbnail(tiffPath), "JPEG");
+            CHECK(tiffThumbnail.size() == QSize(240, 400),
+                  "thumbnail: decode a TIFF, scale it and apply its orientation");
+            const int gray = brightness(tiffThumbnail);
+            CHECK(gray > 120 && gray < 136, "thumbnail: a 16-bit TIFF keeps its brightness");
+        }
     }
 
     // --- 11) Scope merging and targeted indexing (runScopes) ---

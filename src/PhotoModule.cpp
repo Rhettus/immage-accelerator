@@ -27,6 +27,7 @@
 #include <QFile>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QPainter>
 #include <QBuffer>
 #include <QDir>
 #include <QDirIterator>
@@ -62,6 +63,18 @@ constexpr auto kThumbnailCacheVersion = "grid-400-v1";
 constexpr auto kRawThumbnailCacheVersion = "grid-400-raw-v2";
 const QString kRawOrientationTag = QStringLiteral("-IFD0:Orientation#");
 constexpr auto kJpegThumbnailCacheVersion = "grid-400-jpeg-v2";
+// Plain raster stills (TIFF, PNG, BMP) once kept a small embedded preview or
+// nothing, so they use their own entry names instead of the RAW ones.
+constexpr auto kRasterThumbnailCacheVersion = "grid-400-raster-v1";
+// Names the warm pass checkpoint file, which stores the last photo id reached
+// and only restarts from 0 when the catalog shrinks. Clients read /thumbnail/cached
+// only, so a photo the pass already walked past would never be generated. Change
+// this name whenever a release must catch up existing photos; cached files are
+// cheap hits, unlike bumping a cache version, which would discard them.
+// The old checkpoint file is left in place: it is a few bytes and harmless.
+constexpr auto kThumbnailWarmVersion = "grid-400-raw-v2-raster-v1";
+// Peak decode of a large 16-bit scan is several times its file size.
+constexpr int kRasterAllocationLimitMb = 1024;
 
 QImage readGridImage(QImageReader& reader, int edge) {
     const QSize size = reader.size();
@@ -115,6 +128,38 @@ QByteArray gridThumbnail(QByteArray source, int* thumbnailEdge, int edge,
         return encodeGridImage(orientRawPreview(std::move(image), orientation));
     if (qMax(original.width(), original.height()) <= edge && source.size() <= kMaxThumbnailJpegBytes)
         return source;
+    return encodeGridImage(image);
+}
+
+// Raw pixels of a TIFF, PNG or BMP. Camera RAW files are classified before
+// this, so TIFF-based RAWs such as NEF or DNG never reach it.
+bool isRasterStill(const QString& suffix) {
+    const QString extension = QLatin1Char('.') + suffix;
+    const QString type = fileTypeFor(extension);
+    return type == QLatin1String("tiff") || type == QLatin1String("png")
+        || extension.compare(QLatin1String(".bmp"), Qt::CaseInsensitive) == 0;
+}
+
+// Decodes the first image (page) of a raster file. The result is 8-bit RGB or
+// gray: 16-bit and float pixels are narrowed by Qt, alpha is flattened on white.
+QByteArray readRasterGridThumbnail(const QString& path, int targetEdge, int* thumbnailEdge) {
+    QImageReader reader(path);
+    reader.setAllocationLimit(kRasterAllocationLimitMb);
+    QImage image = readGridImage(reader, targetEdge);
+    if (image.isNull())
+        return {};
+    if (image.hasAlphaChannel()) {
+        QImage flat(image.size(), QImage::Format_RGB888);
+        flat.fill(Qt::white);
+        QPainter painter(&flat);
+        painter.drawImage(0, 0, image);
+        painter.end();
+        image = std::move(flat);
+    } else if (image.format() != QImage::Format_RGB32 && image.format() != QImage::Format_RGB888
+               && image.format() != QImage::Format_Grayscale8) {
+        image = image.convertToFormat(QImage::Format_RGB888);
+    }
+    *thumbnailEdge = qMax(image.width(), image.height());
     return encodeGridImage(image);
 }
 
@@ -960,7 +1005,7 @@ void PhotoModule::warmThumbnails() {
         PhotoRepository repo(QStringLiteral("morfphoto:thumbnail-warmer"));
         if (!repo.open(dbPath, /*readOnly=*/true))
             return result;
-        const QString checkpoint = QDir(root).filePath(QStringLiteral(".warm-through-") + QString::fromLatin1(kRawThumbnailCacheVersion));
+        const QString checkpoint = QDir(root).filePath(QStringLiteral(".warm-through-") + QString::fromLatin1(kThumbnailWarmVersion));
         qint64 cursor = 0;
         {
             QFile input(checkpoint);
@@ -1853,11 +1898,15 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
         const auto cachePath = [&](const char* version) {
             return shard.filePath(stem + '-' + QString::fromLatin1(version) + QStringLiteral(".jpg"));
         };
+        const bool rasterSource = !jpegSource && isRasterStill(file.suffix());
         const bool standard = targetEdge == kThumbnailEdge;
-        const QByteArray variant = QByteArray(jpegSource ? "grid-variant-v1-" : "grid-raw-variant-v2-")
+        const QByteArray variant = QByteArray(jpegSource ? "grid-variant-v1-"
+                                              : rasterSource ? "grid-raster-variant-v1-"
+                                                             : "grid-raw-variant-v2-")
             + QByteArray::number(targetEdge);
         const QString target = cachePath(standard
-            ? (jpegSource ? kJpegThumbnailCacheVersion : kRawThumbnailCacheVersion)
+            ? (jpegSource ? kJpegThumbnailCacheVersion
+               : rasterSource ? kRasterThumbnailCacheVersion : kRawThumbnailCacheVersion)
             : variant.constData());
         const QString previous = standard ? cachePath(kThumbnailCacheVersion) : QString{};
         QFile cached(target);
@@ -1898,6 +1947,13 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
                         edge = previewEdge;
                     }
                 }
+            }
+            // No embedded preview, or one too small for the grid: decode the pixels.
+            if (rasterSource && edge < targetEdge) {
+                int rasterEdge = 0;
+                auto raster = readRasterGridThumbnail(filePath, targetEdge, &rasterEdge);
+                if (!raster.isEmpty() && rasterEdge > edge)
+                    jpeg = std::move(raster);
             }
         }
         if (jpeg.isEmpty() || jpeg.size() > kMaxThumbnailJpegBytes)

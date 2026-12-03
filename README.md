@@ -75,7 +75,7 @@ GET  /api/v1/contexts            directories + photographic context (filter ?sta
 GET  /api/v1/context             one directory's context (?directory=...); unqualified if no valid .morfphoto.json
 PUT  /api/v1/context             write .morfphoto.json: {directory, context, subject, motif?, description?} (context+subject required)
 DELETE /api/v1/context           remove .morfphoto.json (?directory=...): the folder becomes unqualified again
-GET  /api/v1/thumbnail           image/jpeg thumbnail of a file (?path=...); embedded preview via exiftool (JPEG and RAW), up to 400 × 400 pixels
+GET  /api/v1/thumbnail           image/jpeg thumbnail of a file (?path=...); embedded preview via exiftool (JPEG and RAW) or decoded pixels (TIFF, PNG, BMP), up to 400 × 400 pixels
 GET  /api/v1/thumbnail/variant   on-demand preview (?path=...&edge=800|1600|2400), cached by size
 GET  /api/v1/roots               allowed roots (config + validated SMB mounts)
 GET  /api/v1/sources             pushed SMB sources (+ mounted, reachable)
@@ -111,6 +111,14 @@ columns stay empty (no cameras, lenses or years). Install it from your distribut
 
 ```sh
 sudo apt install libimage-exiftool-perl   # Debian, Ubuntu, Raspberry Pi OS
+```
+
+TIFF thumbnails also need Qt's TIFF reader, a plugin loaded at run time. Without it
+TIFF photos that have no embedded preview get no server thumbnail (PNG and BMP are
+built into Qt):
+
+```sh
+sudo apt install qt6-image-formats-plugins   # Debian, Ubuntu, Raspberry Pi OS
 ```
 
 On Windows, install ExifTool and either put `exiftool.exe` on the `PATH` or point
@@ -294,6 +302,15 @@ embedded camera preview when the small thumbnail cannot fill that size, keeps
 the aspect ratio, and never enlarges smaller previews. After an upgrade,
 background warming revisits indexed photos and gradually replaces their older
 thumbnail files within the existing cache budget.
+
+TIFF, PNG and BMP photos usually have no embedded preview, or only a tiny one, so
+Immage Accelerator decodes their pixels (the first image of a multi-page TIFF) and
+scales them down, also for the larger thumbnail variants. 16-bit and floating-point
+images are converted to 8-bit and transparency is flattened on white. Camera RAW
+files, including TIFF-based ones such as NEF and DNG, keep using their embedded
+preview. Decoding a large scan reads the whole file and can use several times its size in
+memory; background warming does this ahead of time. TIFF decoding needs the Qt TIFF
+plugin (`qt6-image-formats-plugins`; included in the Docker image).
 
 The `thumbnails.cached` index-status counter reports JPEG files currently on
 thumbnail-cache storage, including files written before the last container

@@ -181,6 +181,11 @@ available. Set `MORFPHOTO_THUMBNAIL_WORKERS` in `.env` to choose one through
 four background workers. The default is four. Index status reports the worker
 count and the number of thumbnails checked and written since startup.
 
+Warming also decodes TIFF, PNG and BMP photos that have no embedded preview. A
+large scan takes a moment and its decode can use several times the file size in
+memory, so with many 100 MB+ scans lower `MORFPHOTO_THUMBNAIL_WORKERS`. The
+first start after upgrading revisits the whole library once.
+
 ## Migrate an existing morfPhoto deployment
 
 The release keeps the existing Compose service name (`morfphoto`), container name,

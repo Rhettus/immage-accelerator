@@ -79,6 +79,22 @@
         }
       },
       "required": false
+    },
+    {
+      "id": "qt-image-formats",
+      "label": "Qt image format plugins (TIFF)",
+      "required_for": [
+        "thumbnails"
+      ],
+      "packages": {
+        "debian": {
+          "build": [],
+          "runtime": [
+            "qt6-image-formats-plugins"
+          ]
+        }
+      },
+      "required": false
     }
   ]
 }

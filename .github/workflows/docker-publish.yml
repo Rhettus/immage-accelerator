@@ -19,7 +19,7 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build qt6-base-dev libqt6sql6-sqlite zlib1g-dev python3-numpy
+          sudo apt-get install -y ninja-build qt6-base-dev libqt6sql6-sqlite qt6-image-formats-plugins zlib1g-dev python3-numpy
 
       - name: Run C++ smoke tests
         run: |

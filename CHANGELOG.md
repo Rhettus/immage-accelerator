@@ -3,6 +3,19 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- TIFF, PNG and BMP photos without an embedded preview (film scans, for example)
+  now get server thumbnails, including the larger variants, so clients no longer
+  read the whole file over the network. Their pixels are decoded from the first
+  image of the file, 16-bit data is converted to 8-bit and transparency is
+  flattened on white. Background warming generates them ahead of time, and
+  existing installs do one catch-up warming pass over the whole library after
+  upgrading (photos already cached are quick hits). The Docker image now includes
+  `qt6-image-formats-plugins` for TIFF; non-Docker installs need that package too.
+
 ## [0.17.0]
 
 ### Added
