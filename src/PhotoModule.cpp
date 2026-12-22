@@ -1323,12 +1323,35 @@ void PhotoModule::reportIndexActivity(qint64 startEpoch, qint64 filesSeen,
     reply->deleteLater();
 }
 
+QJsonObject PhotoModule::catalogCounts(bool indexing) const {
+    // A full count of the files table. Clients poll /index/status every few seconds,
+    // and on a NAS whose disk is busy one count can take minutes, so reuse a recent
+    // one: 10 s idle, 60 s while indexing, as summary() does, and never past the end
+    // of a pass or another write (m_writeEpoch). The lock also makes concurrent polls
+    // wait for one count instead of each running their own.
+    const qint64 ttl = indexing ? 60000 : 10000;
+    const quint64 epoch = m_writeEpoch.load(std::memory_order_acquire);
+    QMutexLocker lock(&m_countsMutex);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_countsAtMs == 0 || now - m_countsAtMs > ttl || m_countsCache.isEmpty()
+            || m_countsEpoch != epoch) {
+        PhotoRepository* repo = readRepo();
+        if (!repo)
+            return m_countsCache;
+        const QJsonObject fresh = repo->catalogCounts();
+        if (!fresh.isEmpty()) {
+            m_countsCache = fresh;
+            m_countsAtMs = QDateTime::currentMSecsSinceEpoch();
+            m_countsEpoch = epoch;
+        }
+    }
+    return m_countsCache;
+}
+
 QJsonObject PhotoModule::indexStatus() const {
     QJsonObject o = observableState();
-    PhotoRepository* repo = readRepo();
-    if (repo)
-        o["catalog"] = repo->catalogCounts();
     const bool indexing = o.value(QStringLiteral("state")).toString() == QStringLiteral("indexing");
+    o["catalog"] = catalogCounts(indexing);
     const auto clipRoot = qEnvironmentVariable("MORFPHOTO_CLIP_DIR");
     QJsonObject clipStatus{{"state", clipRoot.isEmpty() ? "disabled" : "starting"}};
     if (!clipRoot.isEmpty()) {
@@ -1350,6 +1373,7 @@ QJsonObject PhotoModule::indexStatus() const {
         {"cached", cachedThumbnails < 0 ? QJsonValue() : QJsonValue(cachedThumbnails)},
     };
     bool found = false;
+    PhotoRepository* repo = readRepo();
     const QJsonObject runRaw = repo ? repo->latestRun(&found) : QJsonObject{};
     if (found) {
         QJsonObject run = runRaw;

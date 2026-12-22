@@ -74,7 +74,10 @@ private:
     QProcess*  m_proc = nullptr;
     int        m_counter = 0;   // number -execute commands for synchronization
     bool       m_libraryTags = false;
-    std::vector<std::unique_ptr<ExifExtractor>> m_batchWorkers;
+    // One thread per batch lane, owning that lane's extractor: a QProcess must be
+    // created, used and closed on one thread (ExifExtractor.cpp, extractBatch()).
+    struct Lane;
+    std::vector<std::unique_ptr<Lane>> m_lanes;
 };
 
 } // namespace morfphoto

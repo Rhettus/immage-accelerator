@@ -133,6 +133,7 @@ HttpServer::HttpServer(ServiceConfig config, ModuleRegistry* registry, QObject* 
     m_proxyManager->setProxy(QNetworkProxy::NoProxy);
     // Environment takes precedence: a container secret should not have to live in a file.
     m_apiReadPool.setMaxThreadCount(qBound(2, QThread::idealThreadCount(), 4));
+    m_statusPool.setMaxThreadCount(1);
     m_thumbnailPool.setMaxThreadCount(qBound(4, QThread::idealThreadCount(), 8));
     m_cachedThumbnailPool.setMaxThreadCount(8);
     const QString envKey = qEnvironmentVariable("MORFPHOTO_API_KEY").trimmed();
@@ -157,6 +158,7 @@ void HttpServer::stop() {
     if (m_server)
         m_server->close();
     m_apiReadPool.waitForDone();
+    m_statusPool.waitForDone();
     m_thumbnailPool.waitForDone();
     m_cachedThumbnailPool.waitForDone();
 }
@@ -345,7 +347,11 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
         const bool isOffloadableRead = (method == "GET") &&
             (path == "/api/v1/library" || path.startsWith("/api/v1/library/") ||
              path == "/api/v1/photos" || path.startsWith("/api/v1/photos/") ||
-             path == "/api/v1/contexts" || path == "/api/v1/context");
+             path == "/api/v1/contexts" || path == "/api/v1/context" ||
+             // these count the whole catalog: on a slow disk that takes minutes, and on
+             // this thread it would stop every reply, /healthz included
+             path == "/api/v1/index/status" || path == "/api/v1/folders");
+        const bool isStatusRead = path == "/api/v1/index/status" || path == "/api/v1/folders";
         const QString pathStr = QString::fromUtf8(path);
         const bool isLibraryPath = (method == "GET") &&
             (path == "/api/v1/library" || path.startsWith("/api/v1/library/"));
@@ -374,7 +380,7 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
                 reply(sp, r.api.code, reasonFor(r.api.code), r.api.body,
                       r.api.contentType, true, r.extraHeaders);
             });
-            watcher->setFuture(QtConcurrent::run(&m_apiReadPool,
+            watcher->setFuture(QtConcurrent::run(isStatusRead ? &m_statusPool : &m_apiReadPool,
                 [photos, method, pathStr, queryString, body, isLibraryPath, ifNoneMatch]() -> ApiReadResult {
                     QByteArray extraHeaders;
                     // Change feed: its ETag comes from (catalog_id, high_water), not catalog_revision;

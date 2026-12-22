@@ -76,6 +76,7 @@ public:
     QJsonArray  focals() const;
     QJsonArray  years() const;
     QJsonObject indexStatus() const;
+    QJsonObject catalogCounts(bool indexing) const;
     QString     catalogRevision() const;
     // Compact export of present photos for the analysis layer (morfAnalytics).
     QJsonObject photoDataset() const;
@@ -257,6 +258,11 @@ private:
 
     // Summary cache (protected by m_summaryMutex): see PhotoModule::summary().
     mutable QMutex      m_summaryMutex;
+    // catalog counts for /index/status, cached like the summary (catalogCounts())
+    mutable QMutex      m_countsMutex;
+    mutable QJsonObject m_countsCache;
+    mutable qint64      m_countsAtMs = 0;
+    mutable quint64     m_countsEpoch = 0;
     mutable QJsonObject m_summaryCache;
     mutable qint64      m_summaryAtMs = 0;
 
