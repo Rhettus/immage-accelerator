@@ -244,7 +244,14 @@ bool PhotoRepository::open(const QString& dbPath, bool readOnly) {
             QSqlQuery q(database);
             q.exec(QStringLiteral("PRAGMA query_only = ON"));
             q.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
-            q.exec(QStringLiteral("PRAGMA cache_size = -65536"));
+            // Each API worker thread opens one of these, so their caches add up: at
+            // 64 MiB each they could take over half the RAM of a 2 GB NAS and push it
+            // into swap. The reads go through mmap, which already uses the system's
+            // page cache, so a smaller private cache costs little.
+            // MORFPHOTO_READ_CACHE_MB overrides the 16 MiB default.
+            bool cacheOk = false;
+            const int cacheMb = qEnvironmentVariableIntValue("MORFPHOTO_READ_CACHE_MB", &cacheOk);
+            q.exec(QStringLiteral("PRAGMA cache_size = -%1").arg(cacheOk && cacheMb > 0 ? cacheMb * 1024 : 16384));
             q.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
             q.exec(QStringLiteral("PRAGMA mmap_size = 268435456"));
         }

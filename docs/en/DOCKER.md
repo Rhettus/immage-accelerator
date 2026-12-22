@@ -39,6 +39,7 @@ Edit `.env`:
 | `MORFPHOTO_PORT` | No | Port published on the host. Default `8793`. |
 | `MORFPHOTO_API_KEY` | No | Key that protects the API, in images with API key support. Empty means no key. |
 | `MORFPHOTO_EXIF_WORKERS` | No | Number of concurrent ExifTool readers (1–4). Default `2`. |
+| `MORFPHOTO_READ_CACHE_MB` | No | SQLite cache per API reader thread, in MiB. Default `16`. Raise it on a NAS with plenty of RAM. |
 | `MORFPHOTO_IMAGE` | No | Image to run, for example to pin a version. |
 
 For older deployments, update `docker-compose.yml` with the `MORFPHOTO_EXIF_WORKERS`

@@ -3,6 +3,23 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The server no longer stops answering when the NAS disk is slow. The index
+  status and folder list counted the whole catalog on the thread that answers
+  every request, so on a busy or swapping NAS one count could hold up all
+  replies, `/healthz` included, for minutes, and clients timed out. They now run
+  on a worker thread, and the counts are reused for up to 10 s (60 s while
+  indexing) until the catalog changes.
+- Reader connections use a 16 MiB SQLite cache instead of 64 MiB, so the
+  server's own caches no longer push a NAS with 2 GB of RAM into swap.
+  `MORFPHOTO_READ_CACHE_MB` sets another size.
+- Parallel ExifTool reads no longer log "Socket notifiers cannot be enabled or
+  disabled from another thread" for every photo. Each reader's ExifTool process
+  now stays on the thread that started it.
+
 ## [0.17.1]
 
 ### Fixed

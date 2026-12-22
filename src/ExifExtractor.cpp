@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QThread>
 #include <QJsonDocument>
 #include <limits>
 #include <QJsonArray>
@@ -149,14 +150,38 @@ bool ExifExtractor::probe(const QString& binary, QString* detail) {
 ExifExtractor::ExifExtractor(QString binary, bool stayOpen)
     : m_binary(std::move(binary)), m_stayOpen(stayOpen) {}
 
+struct ExifExtractor::Lane {
+    QThread thread;
+    QObject* context = nullptr;   // lives on `thread`; jobs are queued to it
+    std::unique_ptr<ExifExtractor> extractor;
+
+    Lane(const QString& binary, bool stayOpen, bool libraryTags) {
+        context = new QObject;
+        context->moveToThread(&thread);
+        thread.start();
+        extractor = std::make_unique<ExifExtractor>(binary, stayOpen);
+        extractor->setLibraryTags(libraryTags);
+        ExifExtractor* e = extractor.get();
+        QMetaObject::invokeMethod(context, [e] { e->open(); }, Qt::BlockingQueuedConnection);
+    }
+    ~Lane() {
+        // close the process on the thread that started it, then stop the thread
+        QMetaObject::invokeMethod(context, [this] { extractor.reset(); }, Qt::BlockingQueuedConnection);
+        thread.quit();
+        thread.wait();
+        delete context;
+    }
+};
+
 ExifExtractor::~ExifExtractor() {
     close();
 }
 
 void ExifExtractor::setLibraryTags(bool enabled) {
     m_libraryTags = enabled;
-    for (const auto& worker : m_batchWorkers)
-        worker->setLibraryTags(enabled);
+    // lanes are idle between batches, and a queued job sees this write
+    for (const auto& lane : m_lanes)
+        lane->extractor->setLibraryTags(enabled);
 }
 
 void ExifExtractor::open() {
@@ -195,9 +220,7 @@ void ExifExtractor::restartProc() {
 
 void ExifExtractor::close() {
     closeProc();
-    for (const auto& worker : m_batchWorkers)
-        worker->close();
-    m_batchWorkers.clear();
+    m_lanes.clear();
 }
 
 ExifData ExifExtractor::extract(const QString& path, QString* error) {
@@ -238,27 +261,26 @@ QHash<QString, QPair<ExifData, QString>> ExifExtractor::extractBatch(const QStri
         return results;
     };
 
-    const auto neededWorkers = static_cast<size_t>(lanes - 1);
-    while (m_batchWorkers.size() < neededWorkers) {
-        auto worker = std::make_unique<ExifExtractor>(m_binary, m_stayOpen);
-        worker->setLibraryTags(m_libraryTags);
-        worker->open();
-        m_batchWorkers.push_back(std::move(worker));
-    }
+    // Every lane runs on its own long-lived thread. std::async gave each batch new
+    // threads, so a worker's QProcess was used from threads other than the one that
+    // created it, which Qt does not allow ("Socket notifiers cannot be enabled or
+    // disabled from another thread").
+    while (m_lanes.size() < static_cast<size_t>(lanes))
+        m_lanes.push_back(std::make_unique<Lane>(m_binary, m_stayOpen, m_libraryTags));
 
-    // Each worker reuses its persistent QProcess. Results are collected before SQLite
-    // writes resume in the indexing thread.
-    std::vector<std::future<Results>> workersInFlight;
-    workersInFlight.reserve(neededWorkers);
-    for (qsizetype lane = 1; lane < lanes; ++lane) {
-        ExifExtractor* worker = m_batchWorkers[static_cast<size_t>(lane - 1)].get();
-        workersInFlight.push_back(std::async(std::launch::async | std::launch::deferred, [&, worker, lane] {
-            return readLane(*worker, lane);
-        }));
+    std::vector<std::future<Results>> inFlight;
+    inFlight.reserve(static_cast<size_t>(lanes));
+    for (qsizetype lane = 0; lane < lanes; ++lane) {
+        Lane* l = m_lanes[static_cast<size_t>(lane)].get();
+        auto promise = std::make_shared<std::promise<Results>>();
+        inFlight.push_back(promise->get_future());
+        QMetaObject::invokeMethod(l->context, [promise, readLane, l, lane] {
+            promise->set_value(readLane(*l->extractor, lane));
+        }, Qt::QueuedConnection);
     }
-    auto results = readLane(*this, 0);
-    for (auto& worker : workersInFlight)
-        results.insert(worker.get());
+    Results results;
+    for (auto& f : inFlight)
+        results.insert(f.get());
     return results;
 }
 

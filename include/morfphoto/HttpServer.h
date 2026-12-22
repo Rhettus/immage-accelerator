@@ -58,6 +58,8 @@ private:
     QNetworkAccessManager* m_proxyManager = nullptr;
     QElapsedTimer          m_uptime;
     QThreadPool            m_apiReadPool;
+    // status reads, kept apart so a slow count never holds up catalog pages
+    QThreadPool            m_statusPool;
     QThreadPool            m_thumbnailPool;
     int                    m_thumbnailRequests = 0;
     QThreadPool            m_cachedThumbnailPool;
