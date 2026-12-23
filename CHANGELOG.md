@@ -5,6 +5,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+### Changed
+
+- ExifTool processes kept ready for thumbnails now close after a minute without
+  use. Up to four stayed open until the server stopped, at about 20 MB each. The
+  next RAW preview that needs one starts it again.
+
 ### Fixed
 
 - Index status requests no longer stop the server from answering when the NAS

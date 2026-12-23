@@ -18,6 +18,7 @@
 #include <QtConcurrent>
 #include <QtEndian>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -61,6 +62,8 @@ constexpr int kThumbnailEdge = 400;
 constexpr qint64 kMaxThumbnailJpegBytes = 1024 * 1024;
 constexpr auto kThumbnailCacheVersion = "grid-400-v1";
 constexpr auto kRawThumbnailCacheVersion = "grid-400-raw-v2";
+// Close an ExifTool preview process unused this long: each holds about 20 MB.
+constexpr int kPreviewProcessIdleMs = 60000;
 const QString kRawOrientationTag = QStringLiteral("-IFD0:Orientation#");
 constexpr auto kJpegThumbnailCacheVersion = "grid-400-jpeg-v2";
 // Plain raster stills (TIFF, PNG, BMP) once kept a small embedded preview or
@@ -355,6 +358,19 @@ public:
         return m_running;
     }
 
+    // Reserve an idle process for one extract(). False if it has closed itself; once
+    // this returns true it no longer closes for being idle before that extract().
+    bool claim() {
+        QMutexLocker lock(&m_mutex);
+        if (!m_running || m_shutdown)
+            return false;
+        m_claimed = true;
+        return true;
+    }
+
+    // Its thread has ended, so destroying it does not wait for ExifTool to exit.
+    bool finished() const { return m_thread && m_thread->isFinished(); }
+
     QByteArray extract(const QString& tag, const QString& path, int timeoutMs, bool* processOk) {
         if (processOk)
             *processOk = false;
@@ -418,10 +434,17 @@ private:
             int timeoutMs = 8000;
             {
                 QMutexLocker lock(&m_mutex);
-                while (!m_hasRequest && !m_shutdown)
-                    m_reqCond.wait(&m_mutex);
-                if (m_shutdown)
+                QDeadlineTimer idle(kPreviewProcessIdleMs);
+                while (!m_hasRequest && !m_shutdown) {
+                    if (m_claimed)
+                        m_reqCond.wait(&m_mutex);
+                    else if (!m_reqCond.wait(&m_mutex, idle) && !m_hasRequest && !m_claimed)
+                        m_shutdown = true;
+                }
+                if (m_shutdown) {
+                    m_running = false;
                     break;
+                }
                 tag = std::move(m_reqTag);
                 path = std::move(m_reqPath);
                 timeoutMs = m_reqTimeoutMs;
@@ -435,6 +458,7 @@ private:
                 QMutexLocker lock(&m_mutex);
                 m_respBytes = std::move(result);
                 m_respProcessOk = procHealthy;
+                m_claimed = false;
                 if (!procHealthy)
                     m_running = false;
                 m_reqDone = true;
@@ -542,6 +566,7 @@ private:
     bool m_started = false;
     bool m_running = false;
     bool m_shutdown = false;
+    bool m_claimed = true;   // a new process is started for a request
     bool m_hasRequest = false;
     bool m_reqDone = false;
     QString m_reqTag;
@@ -583,14 +608,19 @@ public:
         if (!m_stayOpen)
             return extractOnce(tag, path, timeoutMs);
 
+        // Processes that closed themselves; destroyed on return, outside the lock.
+        std::vector<std::unique_ptr<PersistentExifProcess>> expired;
         std::unique_ptr<PersistentExifProcess> proc;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_closed)
                 return {};
-            if (!m_idle.empty()) {
+            // Most recently used first, so the ones a quieter spell does not need expire.
+            while (!proc && !m_idle.empty()) {
                 proc = std::move(m_idle.back());
                 m_idle.pop_back();
+                if (!proc->claim())
+                    expired.push_back(std::move(proc));
             }
         }
         if (!proc) {
@@ -603,6 +633,14 @@ public:
         QByteArray bytes = proc->extract(tag, path, timeoutMs, &procOk);
         if (procOk) {
             std::lock_guard<std::mutex> lock(m_mutex);
+            for (auto it = m_idle.begin(); it != m_idle.end();) {
+                if ((*it)->finished()) {
+                    expired.push_back(std::move(*it));
+                    it = m_idle.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             if (!m_closed && static_cast<int>(m_idle.size()) < m_maxIdle)
                 m_idle.push_back(std::move(proc));
         }
