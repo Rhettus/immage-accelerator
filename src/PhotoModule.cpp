@@ -1119,7 +1119,10 @@ void PhotoModule::doPass(IndexMode mode, QVector<int> folderIds, QVector<IndexSc
         if (repo.open(m_dbPath)) {
             ExifExtractor extractor(m_exiftoolBinary, m_stayOpen);
             extractor.setLibraryTags(m_library);
-            extractor.open();
+            // With several readers every file goes through extractBatch(), whose lanes start
+            // their own processes; opening this one too would leave it idle for the pass.
+            if (m_exifWorkers <= 1)
+                extractor.open();
             Indexer indexer(&repo, &extractor, roots, m_probeTimeoutMs);
             indexer.setLibraryEnabled(m_library);
             indexer.setExifWorkers(m_exifWorkers);

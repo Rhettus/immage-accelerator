@@ -7,12 +7,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
-- The server no longer stops answering when the NAS disk is slow. The index
-  status and folder list counted the whole catalog on the thread that answers
-  every request, so on a busy or swapping NAS one count could hold up all
-  replies, `/healthz` included, for minutes, and clients timed out. They now run
-  on a worker thread, and the counts are reused for up to 10 s (60 s while
-  indexing) until the catalog changes.
+- Index status requests no longer stop the server from answering when the NAS
+  disk is slow. They counted the whole catalog on the thread that answers every
+  request, so on a busy or swapping NAS one count could hold up all replies,
+  `/healthz` included, for minutes, and clients timed out. The count now runs on
+  its own thread, and its photo and video totals are reused for up to 10 s (60 s
+  while indexing) until the catalog changes. The folder list is also read on a
+  worker thread. Thanks to @ssarangi for this and the two fixes below.
 - Reader connections use a 16 MiB SQLite cache instead of 64 MiB, so the
   server's own caches no longer push a NAS with 2 GB of RAM into swap.
   `MORFPHOTO_READ_CACHE_MB` sets another size.

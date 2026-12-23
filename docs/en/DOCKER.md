@@ -42,8 +42,9 @@ Edit `.env`:
 | `MORFPHOTO_READ_CACHE_MB` | No | SQLite cache per API reader thread, in MiB. Default `16`. Raise it on a NAS with plenty of RAM. |
 | `MORFPHOTO_IMAGE` | No | Image to run, for example to pin a version. |
 
-For older deployments, update `docker-compose.yml` with the `MORFPHOTO_EXIF_WORKERS`
-environment entry before setting it in `.env`. Recreate the container after changing the value.
+For older deployments, update `docker-compose.yml` with the `MORFPHOTO_EXIF_WORKERS` and
+`MORFPHOTO_READ_CACHE_MB` environment entries before setting them in `.env`. Recreate the
+container after changing a value.
 The `MORFPHOTO_*` environment names are retained as legacy identifiers for compatibility.
 
 To find the right `PUID` and `PGID`, run `id` as a user who can read the photos:

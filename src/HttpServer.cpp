@@ -348,10 +348,11 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
             (path == "/api/v1/library" || path.startsWith("/api/v1/library/") ||
              path == "/api/v1/photos" || path.startsWith("/api/v1/photos/") ||
              path == "/api/v1/contexts" || path == "/api/v1/context" ||
-             // these count the whole catalog: on a slow disk that takes minutes, and on
-             // this thread it would stop every reply, /healthz included
-             path == "/api/v1/index/status" || path == "/api/v1/folders");
-        const bool isStatusRead = path == "/api/v1/index/status" || path == "/api/v1/folders";
+             path == "/api/v1/folders" || path == "/api/v1/index/status");
+        // Index status counts the whole catalog: on a slow disk that takes minutes, and on
+        // this thread it would stop every reply, /healthz included. Its own pool keeps it
+        // from holding up the other reads too.
+        const bool isStatusRead = path == "/api/v1/index/status";
         const QString pathStr = QString::fromUtf8(path);
         const bool isLibraryPath = (method == "GET") &&
             (path == "/api/v1/library" || path.startsWith("/api/v1/library/"));

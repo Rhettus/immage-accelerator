@@ -11,6 +11,7 @@ services:
       MORFPHOTO_API_KEY: ${MORFPHOTO_API_KEY:-}
       MORFPHOTO_HTTP_DEBUG: ${MORFPHOTO_HTTP_DEBUG:-0}
       MORFPHOTO_EXIF_WORKERS: ${MORFPHOTO_EXIF_WORKERS:-2}
+      MORFPHOTO_READ_CACHE_MB: ${MORFPHOTO_READ_CACHE_MB:-16}
     volumes:
       - morfphoto-data:/data
       - type: bind
