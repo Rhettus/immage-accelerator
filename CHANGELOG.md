@@ -3,7 +3,20 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0]
+
+### Added
+
+- `POST /api/v1/search/semantic` accepts range bounds in `filters`: `iso_min` and
+  `iso_max`, `aperture_min` and `aperture_max`, `focal_min` and `focal_max`,
+  `shutter_min` and `shutter_max` (seconds), and `megapixels_min` and
+  `megapixels_max`. `focal_35mm: true` compares focal lengths as 35 mm
+  equivalents where one is recorded. Bounds are inclusive, values are compared
+  as displayed, and photos without a recorded value fail any bound on that
+  setting. Megapixel bounds need a catalog with the original image size (schema
+  12 or later).
+- The `clip` object of `GET /api/v1/index/status` reports `filter_ranges: true`
+  when the server accepts range bounds.
 
 ### Changed
 

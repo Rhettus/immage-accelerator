@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO_ROOT / "docker" / "clip"))
 
 from backfill import PhotoFailure, PhotoStalled, fingerprint, pass_catalog  # noqa: E402
 from index import EmbeddingIndex, parse_revision  # noqa: E402
-from search import SeedNotIndexed, SemanticSearch  # noqa: E402
+from search import SEARCH_CAPABILITIES, SeedNotIndexed, SemanticSearch, _build_where  # noqa: E402
 
 
 # Exact SQLite schema from include/morfphoto/PhotoSchema.h (v1..v8)
@@ -928,6 +928,181 @@ class TestSemanticSearch(unittest.TestCase):
         res = v8_searcher.search({"text": "test", "folder_path": "/photos", "recursive": False, "filters": {"filename": "sunset"}})
         self.assertEqual([item["photo"]["id"] for item in res["items"]], [1])
         self.assertFalse(getattr(v8_searcher._local, "has_files_fts", True))
+
+
+class TestRangeFilters(unittest.TestCase):
+    """Range bounds for focal, aperture, shutter, ISO and megapixels."""
+
+    # id, focal_length, focal_length_35mm, aperture, iso, shutter_speed_s, width, height
+    PHOTOS = [
+        (1, 49.6, None, None, None, None, None, None),     # 50-50 focal; 49.4 must not match
+        (2, 49.4, None, None, None, None, None, None),
+        (3, 23.0, 35.0, None, None, None, None, None),     # 35 mm equivalent 35
+        (4, 23.0, None, None, None, None, None, None),     # no equivalent: real length
+        (5, 20.0, 400.0, None, None, None, None, None),    # crop ratio 20: real length
+        (6, None, None, 2.79, None, None, None, None),     # f/2.79 shows as 2.8
+        (7, None, None, None, None, 0.004, None, None),    # 1/250
+        (8, None, None, None, None, 0.00401, None, None),  # shows as 1/249 by the contract formula
+        (9, None, None, None, None, 0.5, None, None),
+        (10, None, None, None, 800, None, None, None),
+        (11, None, None, None, None, None, 6000, 4000),    # 24.0 MP
+        (12, None, None, None, None, None, 6060, 4000),    # 24.24 MP shows as 24.2
+        (13, None, 35.0, None, None, None, None, None),    # equivalent without a real length
+        (14, None, None, None, None, None, None, None),    # nothing recorded
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.catalog = self.dir / "photos.db"
+        self.emb_db = self.dir / "embeddings.db"
+        create_catalog_db(self.catalog)
+        with closing(sqlite3.connect(self.catalog)) as db:
+            db.execute("ALTER TABLE files ADD COLUMN original_width INTEGER")
+            db.execute("ALTER TABLE files ADD COLUMN original_height INTEGER")
+            db.execute("INSERT INTO folders (id, path, root_path, enabled, added_at) "
+                       "VALUES (1, '/photos', '/photos', 1, '2026-01-01T00:00:00Z')")
+            for pid, focal, focal35, aperture, iso, shutter, width, height in self.PHOTOS:
+                db.execute(
+                    "INSERT INTO files (id, folder_id, path, directory, filename, size, mtime, taken_at, "
+                    "focal_length, focal_length_35mm, aperture, iso, shutter_speed_s, original_width, "
+                    "original_height, state, first_seen_at, last_seen_at, last_indexed_at) "
+                    "VALUES (?, 1, ?, '/photos', ?, ?, ?, '2026-05-01T10:00:00', ?, ?, ?, ?, ?, ?, ?, "
+                    "'present', '2026-01-01', '2026-01-01', '2026-01-01')",
+                    (pid, f"/photos/{pid}.jpg", f"{pid}.jpg", 1000 + pid, 1700000000 + pid,
+                     focal, focal35, aperture, iso, shutter, width, height),
+                )
+                db.execute(
+                    "INSERT INTO library_files (file_id, fingerprint, kind_label, ext_label, camera_label, "
+                    "body_key, body_serial, iso_label, aperture_label, focal_label, shutter_label) "
+                    "VALUES (?, ?, 'JPEG', 'jpg', 'Cam', 'cam', 'SN', '', '', '', '')",
+                    (pid, f"fp{pid}"),
+                )
+                db.execute(
+                    "INSERT INTO library_versions (id, file_id, version, is_copy, rating, rejected, labels, "
+                    "edited, taken_at) VALUES (?, ?, 0, 0, 5, 0, 0, 0, '2026-05-01T10:00:00')",
+                    (pid, pid),
+                )
+            db.commit()
+        self.idx = EmbeddingIndex(self.emb_db, "rev1:v1")
+        for pid, *_ in self.PHOTOS:
+            path, size, mtime = f"/photos/{pid}.jpg", 1000 + pid, 1700000000 + pid
+            self.idx.store(pid, fingerprint(path, size, mtime), unit_vec(pid))
+        self.api = FakeApi(self.catalog)
+        self.searcher = SemanticSearch(self.api, FakeTextModel(), self.idx, self.catalog)
+
+    def tearDown(self):
+        self.searcher.close()
+        self.idx.close()
+        self.tmp.cleanup()
+
+    def _ids(self, filters):
+        res = self.searcher.search({"text": "t", "folder_path": "/photos", "recursive": True,
+                                    "filters": filters})
+        return sorted(item["photo"]["id"] for item in res["items"])
+
+    def test_focal_rounds_as_displayed(self):
+        self.assertEqual(self._ids({"focal_min": 50, "focal_max": 50}), [1])
+        self.assertEqual(self._ids({"focal_min": 49, "focal_max": 49}), [2])
+        self.assertEqual(self._ids({"focal_min": 49}), [1, 2])
+        self.assertEqual(self._ids({"focal_max": 23}), [3, 4, 5])
+
+    def test_focal_35mm_switch(self):
+        self.assertEqual(self._ids({"focal_min": 35, "focal_max": 35, "focal_35mm": True}), [3])
+        self.assertEqual(self._ids({"focal_min": 35, "focal_max": 35}), [])
+        # No equivalent recorded: the real length is used.
+        self.assertEqual(self._ids({"focal_min": 23, "focal_max": 23, "focal_35mm": True}), [4])
+        # Crop ratio 20 is outside 0.5 to 12: the real length is used.
+        self.assertEqual(self._ids({"focal_min": 20, "focal_max": 20, "focal_35mm": True}), [5])
+        self.assertEqual(self._ids({"focal_min": 400, "focal_max": 400, "focal_35mm": True}), [])
+        # The switch alone filters nothing.
+        self.assertEqual(self._ids({"focal_35mm": True}), self._ids({}))
+        self.assertEqual(self._ids({"focal_35mm": False}), self._ids({}))
+
+    def test_aperture_shutter_iso_megapixels_boundaries(self):
+        self.assertEqual(self._ids({"aperture_min": 2.8, "aperture_max": 2.8}), [6])
+        self.assertEqual(self._ids({"shutter_min": 0.004, "shutter_max": 0.004}), [7])
+        self.assertEqual(self._ids({"shutter_min": 1 / 249, "shutter_max": 1 / 249}), [8])
+        self.assertEqual(self._ids({"shutter_min": 0.5, "shutter_max": 0.5}), [9])
+        self.assertEqual(self._ids({"iso_min": 800}), [10])
+        self.assertEqual(self._ids({"iso_max": 799}), [])
+        self.assertEqual(self._ids({"megapixels_min": 24, "megapixels_max": 24}), [11])
+        self.assertEqual(self._ids({"megapixels_min": 24.2, "megapixels_max": 24.2}), [12])
+        self.assertEqual(self._ids({"megapixels_min": 24.1}), [12])
+
+    def test_min_only_max_only_and_unrecorded_excluded(self):
+        self.assertEqual(self._ids({"aperture_min": 2.8}), [6])
+        self.assertEqual(self._ids({"aperture_max": 2.8}), [6])
+        self.assertEqual(self._ids({"aperture_max": 2.7}), [])
+        # Photos with nothing recorded fail any bound on that setting.
+        self.assertNotIn(14, self._ids({"iso_max": 100000}))
+        self.assertNotIn(14, self._ids({"focal_max": 1000}))
+        self.assertNotIn(14, self._ids({"megapixels_max": 1000}))
+        # A 35 mm equivalent without a real focal length is unrecorded.
+        self.assertNotIn(13, self._ids({"focal_max": 1000, "focal_35mm": True}))
+        self.assertEqual(self._ids({"focal_max": 1000}), [1, 2, 3, 4, 5])
+
+    def test_range_filters_combine_with_other_filters(self):
+        self.assertEqual(self._ids({"min_rating": 5, "focal_max": 30, "aperture_min": 1}), [])
+        self.assertEqual(self._ids({"iso_min": 800, "min_rating": 5}), [10])
+        self.assertEqual(self._ids({"iso_min": 800, "shutter_max": 1}), [])
+
+    def test_invalid_range_values_rejected(self):
+        bad = [
+            {"aperture_min": -1},
+            {"aperture_max": float("nan")},
+            {"aperture_max": float("inf")},
+            {"aperture_max": 10 ** 400},
+            {"aperture_max": "2.8"},
+            {"aperture_max": ""},
+            {"aperture_max": True},
+            {"iso_min": [800]},
+            {"shutter_min": -0.5},
+            {"megapixels_min": float("nan")},
+            {"focal_35mm": "true"},
+            {"focal_35mm": 1},
+            {"focal_max": "50", "focal_35mm": None},
+        ]
+        for filters in bad:
+            with self.subTest(filters=filters), self.assertRaises(ValueError):
+                self.searcher.search({"text": "t", "folder_path": "/photos", "filters": filters})
+
+    def test_megapixels_needs_schema_twelve_columns(self):
+        old = self.dir / "old.db"
+        create_catalog_db(old)
+        searcher = SemanticSearch(self.api, FakeTextModel(), self.idx, old)
+        try:
+            with self.assertRaises(ValueError):
+                searcher.search({"text": "t", "folder_path": "/photos",
+                                 "filters": {"megapixels_min": 1}})
+            # Other ranges still work on an older catalog.
+            searcher.search({"text": "t", "folder_path": "/photos", "filters": {"iso_min": 1}})
+        finally:
+            searcher.close()
+
+    def test_range_changes_cursor_signature_and_candidate_cache(self):
+        base = {"text": "t", "folder_path": "/photos", "recursive": True, "size": 1}
+        first = self.searcher.search({**base, "filters": {"focal_max": 100}})
+        self.assertIsNotNone(first["next"])
+        cache_before = len(self.searcher._candidate_cache)
+        other = self.searcher.search({**base, "filters": {"focal_max": 100, "focal_35mm": True}})
+        self.assertGreater(len(self.searcher._candidate_cache), cache_before)
+        self.assertIsNotNone(other["next"])
+        with self.assertRaises(ValueError):
+            self.searcher.search({**base, "filters": {"focal_max": 100, "focal_35mm": True},
+                                  "next": first["next"]})
+        with self.assertRaises(ValueError):
+            self.searcher.search({**base, "filters": {"focal_max": 99}, "next": first["next"]})
+        page2 = self.searcher.search({**base, "filters": {"focal_max": 100}, "next": first["next"]})
+        self.assertTrue(page2["items"])
+
+    def test_unused_range_keys_leave_sql_unchanged(self):
+        plain = _build_where("/photos", True, {"min_rating": 3}, False, False)
+        switched = _build_where("/photos", True, {"min_rating": 3, "focal_35mm": True}, False, True)
+        self.assertEqual(plain, switched)
+
+    def test_status_announces_filter_ranges(self):
+        self.assertIs(SEARCH_CAPABILITIES["filter_ranges"], True)
 
 
 class TestBackfill(unittest.TestCase):

@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -16,6 +17,20 @@ import numpy as np
 from index import EMBEDDING_DIM
 
 _LIBRARY_FILE_FILTERS = ("kind", "camera", "body", "iso", "aperture", "focal", "shutter")
+
+# Range settings, in the order their filters are applied. Each has a `_min` and
+# a `_max` bound; focal_35mm switches the focal range to 35 mm equivalents.
+_RANGE_SETTINGS = ("iso", "aperture", "focal", "shutter", "megapixels")
+_RANGE_FILTER_KEYS = frozenset(
+    [f"{name}_{bound}" for name in _RANGE_SETTINGS for bound in ("min", "max")] + ["focal_35mm"]
+)
+# Capabilities this module serves, announced in GET /api/v1/index/status.
+# Older servers answer 400 to range filter keys, so clients check this first.
+SEARCH_CAPABILITIES = {"filter_ranges": True}
+
+# The largest finite double. SQLite can store +Inf as a REAL; this bound
+# excludes it, and NaN is never stored.
+_FINITE_MAX = "1.7976931348623157e308"
 
 
 def _stat_tuple(path):
@@ -54,6 +69,88 @@ def _parse_str_list(filters, key):
     raise ValueError(f"Invalid {key}")
 
 
+def _parse_range_bound(filters, key):
+    """Return a range bound, where 0 means open. Absent or null is open too."""
+    val = filters.get(key)
+    if val is None:
+        return 0.0
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"Invalid {key}")
+    try:
+        n = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"Invalid {key}") from exc
+    if not math.isfinite(n) or n < 0:
+        raise ValueError(f"Invalid {key}")
+    return n
+
+
+def _recorded(column):
+    return f"{column} > 0 AND {column} <= {_FINITE_MAX}"
+
+
+def _range_expression(name, focal_35mm):
+    """Return (recorded condition, displayed value) SQL for one range setting.
+
+    The displayed value is rounded the way the value is shown to the user, so
+    the bounds compare with what the user sees.
+    """
+    if name == "iso":
+        return _recorded("f.iso"), "CAST(f.iso + 0.5 AS INTEGER)"
+    if name == "aperture":
+        return _recorded("f.aperture"), "CAST(f.aperture * 10 + 0.5 AS INTEGER) / 10.0"
+    if name == "focal":
+        real = "f.focal_length"
+        length = real
+        if focal_35mm:
+            equiv = "f.focal_length_35mm"
+            # A crop factor outside 0.5 to 12 is a bad record: keep the real length.
+            length = (f"CASE WHEN ({_recorded(equiv)}) AND ({equiv} / {real} BETWEEN 0.5 AND 12) "
+                      f"THEN {equiv} ELSE {real} END")
+        return _recorded(real), f"CAST(({length}) + 0.5 AS INTEGER)"
+    if name == "shutter":
+        seconds = "f.shutter_speed_s"
+        return _recorded(seconds), (
+            f"CASE WHEN {seconds} >= 0.3 THEN CAST({seconds} * 10 + 0.5 AS INTEGER) / 10.0 "
+            f"ELSE 1.0 / CAST(1.0 / {seconds} + 0.5 AS INTEGER) END"
+        )
+    # megapixels
+    width, height = "f.original_width", "f.original_height"
+    megapixels = f"CAST({width} AS REAL) * {height} / 1000000.0"
+    return f"{width} > 0 AND {height} > 0", f"CAST({megapixels} * 10 + 0.5 AS INTEGER) / 10.0"
+
+
+def _range_clauses(filters, has_original_size):
+    clauses = []
+    binds = []
+    focal_35mm = filters.get("focal_35mm", False)
+    if focal_35mm is None:
+        focal_35mm = False
+    if not isinstance(focal_35mm, bool):
+        raise ValueError("Invalid focal_35mm")
+
+    for name in _RANGE_SETTINGS:
+        low = _parse_range_bound(filters, f"{name}_min")
+        high = _parse_range_bound(filters, f"{name}_max")
+        if low == 0 and high == 0:
+            continue
+        if name == "megapixels" and not has_original_size:
+            raise ValueError("megapixels filter needs original_width and original_height")
+        recorded, value = _range_expression(name, focal_35mm)
+        # Only a recorded value can match a bound; an unrecorded one fails.
+        parts = [f"({recorded})"]
+        # Shutter bounds allow a small relative slack: 1/250 is stored as a float.
+        slack_low, slack_high = (1 - 1e-6, 1 + 1e-6) if name == "shutter" else (1.0, 1.0)
+        if low:
+            parts.append(f"({value}) >= ?")
+            binds.append(low * slack_low)
+        if high:
+            parts.append(f"({value}) <= ?")
+            binds.append(high * slack_high)
+        clauses.append("(" + " AND ".join(parts) + ")")
+    return clauses, binds
+
+
 def _parse_date(filters, key):
     val = filters.get(key)
     if val is None or val == "":
@@ -64,7 +161,7 @@ def _parse_date(filters, key):
     return val
 
 
-def _build_where(folder, recursive, filters, has_files_fts=False):
+def _build_where(folder, recursive, filters, has_files_fts=False, has_original_size=False):
     clauses = ["f.state = 'present'", "v.edited = 0"]
     binds = []
 
@@ -121,6 +218,10 @@ def _build_where(folder, recursive, filters, has_files_fts=False):
             placeholders = ",".join("?" * len(values))
             clauses.append(f"{column} IN ({placeholders})")
             binds.extend(values)
+
+    range_clauses, range_binds = _range_clauses(filters, has_original_size)
+    clauses.extend(range_clauses)
+    binds.extend(range_binds)
 
     for kw in _parse_str_list(filters, "keyword"):
         clauses.append(
@@ -207,6 +308,7 @@ class SemanticSearch:
             self._local.inode = None
             self._local.has_files_fts = False
             self._local.has_cover_idx = False
+            self._local.has_original_size = False
 
     def _get_db(self):
         try:
@@ -228,6 +330,7 @@ class SemanticSearch:
             self._local.inode = None
             self._local.has_files_fts = False
             self._local.has_cover_idx = False
+            self._local.has_original_size = False
         conn = sqlite3.connect(self.catalog.as_uri() + "?mode=ro", uri=True)
         try:
             conn.execute("PRAGMA busy_timeout = 5000")
@@ -244,6 +347,9 @@ class SemanticSearch:
                     "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_files_state_dir_meta'"
                 ).fetchone()
             )
+            # Added with schema 12; older catalogs cannot filter by megapixels.
+            file_columns = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+            has_original_size = {"original_width", "original_height"} <= file_columns
         except Exception:
             conn.close()
             raise
@@ -251,6 +357,7 @@ class SemanticSearch:
         self._local.inode = inode
         self._local.has_files_fts = has_files_fts
         self._local.has_cover_idx = has_cover_idx
+        self._local.has_original_size = has_original_size
         return conn, inode, db_stat
 
     def _load_candidates(self, sql, binds, track_hit=False):
@@ -343,14 +450,15 @@ class SemanticSearch:
         filters = request.get("filters", {})
         allowed = {"min_rating", "labels", "rejected", "unlabeled", "kind",
                    "camera", "body", "lens", "keyword", "iso", "aperture",
-                   "focal", "shutter", "filename", "taken_from", "taken_to"}
+                   "focal", "shutter", "filename", "taken_from", "taken_to"} | _RANGE_FILTER_KEYS
         if not isinstance(filters, dict) or filters.keys() - allowed:
             raise ValueError("Unsupported semantic search filter")
 
         self._get_db()
         has_files_fts = getattr(self._local, "has_files_fts", False)
         has_cover_idx = getattr(self._local, "has_cover_idx", False)
-        where_sql, binds = _build_where(folder, recursive, filters, has_files_fts)
+        has_original_size = getattr(self._local, "has_original_size", False)
+        where_sql, binds = _build_where(folder, recursive, filters, has_files_fts, has_original_size)
         needs_lf = any(_parse_str_list(filters, key) for key in _LIBRARY_FILE_FILTERS)
 
         params = {**filters, "folder_path": folder,

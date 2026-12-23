@@ -1,6 +1,6 @@
 # Immage Accelerator
 
-[![Version](https://img.shields.io/badge/version-0.17.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.18.0-blue)](CHANGELOG.md)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
 ![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)
 ![Build](https://img.shields.io/badge/CMake-3.21+-064F8C?logo=cmake)
@@ -243,7 +243,7 @@ your settings.)
 
 ## Run with Docker
 
-The published image is `ghcr.io/rhettus/immage-accelerator:0.17.1` for `linux/amd64` and `linux/arm64`. See the
+The published image is `ghcr.io/rhettus/immage-accelerator:0.18.0` for `linux/amd64` and `linux/arm64`. See the
 [Docker deployment guide](docs/en/DOCKER.md) for a fresh install, migration from morfPhoto, and rollback instructions. Enable HTTPS on the
 published port with the optional [TLS override](docs/en/DOCKER.md#optional-https).
 
@@ -296,6 +296,18 @@ bodies are `{"error":"seed-not-indexed","message":"..."}`.
 Clients can detect both from the `clip` object of `GET /api/v1/index/status`:
 `clip.semantic_vector` is `true` and `clip.model_revision` names the model
 revision.
+
+Range bounds go in `filters` as numbers: `iso_min`/`iso_max`, `aperture_min`/`aperture_max`,
+`focal_min`/`focal_max` (millimeters), `shutter_min`/`shutter_max` (seconds), and
+`megapixels_min`/`megapixels_max`. Bounds are inclusive. A bound of 0 or an absent
+bound is open. Values are compared as the app displays them: focal length and ISO to
+the whole number, aperture and megapixels to 0.1, shutter to 0.1 s at 0.3 s and longer
+and to 1/n below that. Add `focal_35mm: true` to compare focal lengths as 35 mm
+equivalents; a photo without a usable equivalent uses its real focal length. A photo
+without a recorded value fails any bound on that setting. Bounds must be finite
+numbers of 0 or more; anything else returns 400 `invalid_semantic_query`. Megapixel
+bounds need a catalog with the original image size (schema 12 or later). Send range
+bounds only when `clip.filter_ranges` is `true`; older servers reject the unknown keys.
 
 Grid thumbnails fit within 400 × 400 pixels. Immage Accelerator prefers a larger
 embedded camera preview when the small thumbnail cannot fill that size, keeps

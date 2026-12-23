@@ -18,7 +18,7 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 from backfill import PhotoApi, pass_catalog
 from index import EmbeddingIndex
 from model import EMBEDDING_VERSION, MODEL_REVISION, TextModel
-from search import SeedNotIndexed, SemanticSearch
+from search import SEARCH_CAPABILITIES, SeedNotIndexed, SemanticSearch
 from vision_worker import VisionWorker
 
 
@@ -42,7 +42,7 @@ def main():
     api = PhotoApi(key)
     # Capability flags for clients: vector queries and the embedding endpoint,
     # and the model revision whose vectors they may exchange.
-    status = {"semantic_vector": True, "model_revision": MODEL_REVISION}
+    status = {"semantic_vector": True, **SEARCH_CAPABILITIES, "model_revision": MODEL_REVISION}
     report_lock = Lock()
     last_report_time = 0.0
 
