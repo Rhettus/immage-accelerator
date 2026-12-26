@@ -67,6 +67,10 @@ struct ExifData {
     QVariant longitude;
     QVariant originalWidth;
     QVariant originalHeight;
+    QVariant exposureProgram;      // exposure program (e.g. "Aperture-priority AE")
+    QVariant meteringMode;         // metering mode (e.g. "Multi-segment")
+    QVariant sensorWidth;          // sensor / raw pixel width
+    QVariant sensorHeight;         // sensor / raw pixel height
     QJsonObject raw;               // returned tags, for future extensions
     bool ok = false;               // extraction succeeded?
 };

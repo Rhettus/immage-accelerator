@@ -798,8 +798,53 @@ int main(int argc, char** argv) {
         const QJsonObject jpeg = lrepo.libraryList(shared, 1, 50).value(QStringLiteral("items"))
             .toArray().at(0).toObject();
         CHECK(jpeg.value(QStringLiteral("original_width")).toInt() == 640 &&
-              jpeg.value(QStringLiteral("original_height")).toInt() == 480,
-              "Library: read JPEG dimensions without an EXIF extractor");
+              jpeg.value(QStringLiteral("original_height")).toInt() == 480 &&
+              jpeg.value(QStringLiteral("sensor_width")).toInt() == 640 &&
+              jpeg.value(QStringLiteral("sensor_height")).toInt() == 480,
+              "Library: read JPEG original and sensor dimensions without an EXIF extractor");
+
+        // Verify ExifExtractor maps exposure_program, metering_mode, and sensor dimensions.
+        QString mapErr;
+        const ExifData mapped = ExifExtractor::mapTags(QStringLiteral(
+            R"([{"SourceFile":"a.raf","ExposureProgram":"Aperture-priority AE","MeteringMode":"Multi-segment","RawImageWidth":4936,"RawImageHeight":3296,"ExifImageWidth":1920,"ExifImageHeight":1280}])"),
+            &mapErr);
+        CHECK(mapped.ok && mapped.exposureProgram.toString() == QLatin1String("Aperture-priority AE")
+              && mapped.meteringMode.toString() == QLatin1String("Multi-segment")
+              && ExifExtractor::sensorSize(mapped.raw, true) == QSize(4936, 3296)
+              && ExifExtractor::originalSize(mapped.raw, true) == QSize(1920, 1280),
+              "ExifExtractor: extract exposure_program, metering_mode, and RAW sensor dimensions");
+        {
+            ExifData fullExif = mapped;
+            fullExif.originalWidth = 1920;
+            fullExif.originalHeight = 1280;
+            fullExif.sensorWidth = 4936;
+            fullExif.sensorHeight = 3296;
+            FileInfo rawInfo;
+            rawInfo.path = lib + QStringLiteral("/2024/c.raf");
+            rawInfo.directory = lib + QStringLiteral("/2024");
+            rawInfo.filename = QStringLiteral("c.raf");
+            rawInfo.extension = QStringLiteral(".raf");
+            rawInfo.fileType = QStringLiteral("raw");
+            rawInfo.size = 100;
+            rawInfo.mtime = 1700000000;
+            const int cId = lrepo.insertFile(libFolder, rawInfo, fullExif, true, QStringLiteral("2026-01-01T00:00:00Z"));
+            LibraryFileLabels labels;
+            labels.kind = QStringLiteral("RAW");
+            labels.extension = QStringLiteral("raf");
+            LibraryVersion lv;
+            lv.version = 0;
+            lrepo.storeLibrary(cId, QStringLiteral("fp-c"), labels, {lv});
+            LibraryFilter cFilter; cFilter.filename = QStringLiteral("c.raf");
+            const QJsonObject cObj = lrepo.libraryList(cFilter, 1, 10).value(QStringLiteral("items")).toArray().at(0).toObject();
+            CHECK(cObj.value(QStringLiteral("exposure_program")).toString() == QLatin1String("Aperture-priority AE")
+                  && cObj.value(QStringLiteral("metering_mode")).toString() == QLatin1String("Multi-segment")
+                  && cObj.value(QStringLiteral("original_width")).toInt() == 1920
+                  && cObj.value(QStringLiteral("original_height")).toInt() == 1280
+                  && cObj.value(QStringLiteral("sensor_width")).toInt() == 4936
+                  && cObj.value(QStringLiteral("sensor_height")).toInt() == 3296,
+                  "Library: round-trip exposure_program, metering_mode, and sensor dimensions");
+            lrepo.markMissing({cId}, QStringLiteral("2026-01-01T00:00:00Z"));
+        }
         const QJsonArray metadataVersions = item.value(QStringLiteral("versions")).toArray();
         CHECK(metadataVersions.at(0).toObject().value(QStringLiteral("publisher")).toString() == QLatin1String("Studio") &&
               metadataVersions.at(0).toObject().value(QStringLiteral("notes")).toString() == QLatin1String("Notes de la version") &&
@@ -1215,14 +1260,18 @@ int main(int argc, char** argv) {
         CHECK(mig.open(v10), "Migration 11: migrate a v10 database");
         const QMap<qint64, FeedEntry> m = drainFeed(mig, 12, kAfterAll, 1);
         const qint64 hw = feedHighWater(mig);
-        CHECK(m.size() == 3 && hw == 13 && m.value(5).seq == hw && m.value(9).seq == hw && m.value(12).seq == hw,
-              "Migration 12: republish existing rows with the same sequence");
+        CHECK(m.size() == 3 && hw == 14 && m.value(5).seq == hw && m.value(9).seq == hw && m.value(12).seq == hw,
+              "Migration 13: republish existing rows with the same sequence");
         const QJsonObject migrated = mig.libraryChanges(12, kAfterAll, 1)
             .value(QStringLiteral("items")).toArray().at(0).toObject();
         CHECK(migrated.value(QStringLiteral("first_seen_at")).toString() == QLatin1String("x")
               && migrated.value(QStringLiteral("original_width")).isNull()
-              && migrated.value(QStringLiteral("original_height")).isNull(),
-              "Migration 12: retain first-indexed date and leave dimensions unknown until scan");
+              && migrated.value(QStringLiteral("original_height")).isNull()
+              && migrated.value(QStringLiteral("exposure_program")).isNull()
+              && migrated.value(QStringLiteral("metering_mode")).isNull()
+              && migrated.value(QStringLiteral("sensor_width")).isNull()
+              && migrated.value(QStringLiteral("sensor_height")).isNull(),
+              "Migration 13: retain first-indexed date and leave new EXIF fields unknown until scan");
         mig.close();
     }
 

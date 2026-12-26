@@ -58,6 +58,7 @@ public:
     // without launching ExifTool (the fragile core of preserving raw values).
     static ExifData mapTags(const QString& json, QString* error);
     static QSize originalSize(const QJsonObject& tags, bool raw);
+    static QSize sensorSize(const QJsonObject& tags, bool raw);
 
     // Position of the `{readyN}` marker if it occupies an entire line in the stay_open
     // stream, otherwise -1. Public for testing (a filename must not spoof the marker).

@@ -598,15 +598,17 @@ int PhotoRepository::insertFile(int folderId, const FileInfo& info, const ExifDa
              "size, mtime, state, exif_ok, first_seen_at, last_seen_at, last_indexed_at, "
              "taken_at, make, camera_model, lens, focal_length, focal_length_35mm, aperture, "
              "shutter_speed, shutter_speed_s, iso, exposure_compensation, rating, latitude, "
-             "longitude, raw_exif, original_width, original_height, change_seq) VALUES "
-             "(?,?,?,?,?,?,?,?,'present',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,%1)")
+             "longitude, raw_exif, original_width, original_height, exposure_program, "
+             "metering_mode, sensor_width, sensor_height, change_seq) VALUES "
+             "(?,?,?,?,?,?,?,?,'present',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,%1)")
              .arg(QString::fromLatin1(kSeqNow)),
         {folderId, info.path, info.directory, info.filename, info.extension, info.fileType,
          info.size, info.mtime, exifOk ? 1 : 0, now, now, now,
          exif.takenAt, exif.make, exif.cameraModel, exif.lens, exif.focalLength,
          exif.focalLength35mm, exif.aperture, exif.shutterSpeed, exif.shutterSpeedS,
          exif.iso, exif.exposureCompensation, exif.rating, exif.latitude, exif.longitude,
-         rawExifVariant(exif), exif.originalWidth, exif.originalHeight});
+         rawExifVariant(exif), exif.originalWidth, exif.originalHeight,
+         exif.exposureProgram, exif.meteringMode, exif.sensorWidth, exif.sensorHeight});
     const int id = inserted ? q.lastInsertId().toInt() : -1;
     endOwn(own, inserted);
     return id;
@@ -628,16 +630,21 @@ void PhotoRepository::updateFile(int fileId, const FileInfo& info, const ExifDat
             ", taken_at = ?, make = ?, camera_model = ?, lens = ?, focal_length = ?, "
             "focal_length_35mm = ?, aperture = ?, shutter_speed = ?, shutter_speed_s = ?, "
             "iso = ?, exposure_compensation = ?, rating = ?, latitude = ?, longitude = ?, "
-            "raw_exif = ?");
+            "raw_exif = ?, exposure_program = ?, metering_mode = ?");
         binds += QVariantList{exif.takenAt, exif.make, exif.cameraModel, exif.lens,
                               exif.focalLength, exif.focalLength35mm, exif.aperture,
                               exif.shutterSpeed, exif.shutterSpeedS, exif.iso,
                               exif.exposureCompensation, exif.rating, exif.latitude,
-                              exif.longitude, rawExifVariant(exif)};
+                              exif.longitude, rawExifVariant(exif),
+                              exif.exposureProgram, exif.meteringMode};
     }
     if (exifOk || !exif.originalWidth.isNull()) {
         sql += QStringLiteral(", original_width = ?, original_height = ?");
         binds += QVariantList{exif.originalWidth, exif.originalHeight};
+    }
+    if (exifOk || !exif.sensorWidth.isNull()) {
+        sql += QStringLiteral(", sensor_width = ?, sensor_height = ?");
+        binds += QVariantList{exif.sensorWidth, exif.sensorHeight};
     }
     sql += QStringLiteral(" WHERE id = ?");
     binds += fileId;
@@ -1085,7 +1092,8 @@ QJsonArray PhotoRepository::libraryItems(const QVector<int>& fileIds, const QHas
             "f.aperture, f.shutter_speed, f.shutter_speed_s, f.iso, f.exposure_compensation, "
             "lf.kind_label AS kind, lf.ext_label AS file_ext, lf.camera_label AS camera, lf.body_key, "
             "lf.body_serial, lf.iso_label, lf.aperture_label, lf.focal_label, lf.shutter_label, "
-            "f.original_width, f.original_height, f.first_seen_at%1 "
+            "f.original_width, f.original_height, f.exposure_program, f.metering_mode, "
+            "f.sensor_width, f.sensor_height, f.first_seen_at%1 "
             "FROM files f JOIN library_files lf ON lf.file_id = f.id JOIN folders fo ON fo.id = f.folder_id "
             "WHERE f.id IN (%2)").arg(withRaw ? QStringLiteral(", f.raw_exif") : QString(), ids));
         while (q.next()) {
@@ -1123,9 +1131,13 @@ QJsonArray PhotoRepository::libraryItems(const QVector<int>& fileIds, const QHas
             o.insert(QStringLiteral("shutter_label"), valOrNull(q, 27));
             o.insert(QStringLiteral("original_width"), valOrNull(q, 28));
             o.insert(QStringLiteral("original_height"), valOrNull(q, 29));
-            o.insert(QStringLiteral("first_seen_at"), valOrNull(q, 30));
+            o.insert(QStringLiteral("exposure_program"), valOrNull(q, 30));
+            o.insert(QStringLiteral("metering_mode"), valOrNull(q, 31));
+            o.insert(QStringLiteral("sensor_width"), valOrNull(q, 32));
+            o.insert(QStringLiteral("sensor_height"), valOrNull(q, 33));
+            o.insert(QStringLiteral("first_seen_at"), valOrNull(q, 34));
             if (withRaw) {
-                const QVariant rawV = q.value(31);
+                const QVariant rawV = q.value(35);
                 if (rawV.isNull()) {
                     o.insert(QStringLiteral("raw_exif"), QJsonValue::Null);
                 } else {

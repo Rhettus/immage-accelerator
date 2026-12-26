@@ -45,7 +45,9 @@ const char* const kTags[] = {
 const char* const kLibraryTags[] = {
     "-Subject", "-HierarchicalSubject", "-Label", "-Title", "-Description", "-Creator",
     "-Rights", "-XMP-dc:Publisher", "-XMP-acdsee:Notes", "-ExifIFD:SerialNumber",
+    "-ExposureProgram", "-MeteringMode",
     "-ImageWidth#", "-ImageHeight#", "-RawImageWidth#", "-RawImageHeight#",
+    "-SensorWidth#", "-SensorHeight#",
     "-ExifIFD:ExifImageWidth#", "-ExifIFD:ExifImageHeight#",
 };
 
@@ -367,6 +369,8 @@ ExifData ExifExtractor::mapTags(const QString& json, QString* error) {
     d.rating               = intVar(o, "Rating");
     d.latitude             = numVar(o, "GPSLatitude");
     d.longitude            = numVar(o, "GPSLongitude");
+    d.exposureProgram      = strVar(o, "ExposureProgram");
+    d.meteringMode         = strVar(o, "MeteringMode");
 
     // raw_exif: returned tags except SourceFile, for future extensions.
     QJsonObject raw = o;
@@ -392,6 +396,29 @@ QSize ExifExtractor::originalSize(const QJsonObject& tags, bool raw) {
     // A RAW file can report the embedded JPEG preview dimensions in its generic tags.
     const QSize exif = size("ExifImageWidth", "ExifImageHeight");
     return exif.isEmpty() ? size("RawImageWidth", "RawImageHeight") : exif;
+}
+
+QSize ExifExtractor::sensorSize(const QJsonObject& tags, bool raw) {
+    const auto dimension = [&tags](const char* key) {
+        const double value = numVar(tags, key).toDouble();
+        if (value >= 1 && value <= std::numeric_limits<int>::max()
+            && value == static_cast<int>(value))
+            return static_cast<int>(value);
+        return 0;
+    };
+    const auto size = [&dimension](const char* width, const char* height) {
+        return QSize(dimension(width), dimension(height));
+    };
+    if (!raw)
+        return size("ImageWidth", "ImageHeight");
+
+    const QSize rawSize = size("RawImageWidth", "RawImageHeight");
+    if (!rawSize.isEmpty())
+        return rawSize;
+    const QSize sensor = size("SensorWidth", "SensorHeight");
+    if (!sensor.isEmpty())
+        return sensor;
+    return size("ExifImageWidth", "ExifImageHeight");
 }
 
 } // namespace morfphoto

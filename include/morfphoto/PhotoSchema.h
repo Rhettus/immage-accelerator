@@ -23,7 +23,7 @@
 // -----------------------------------------------------------------------------
 namespace morfphoto {
 
-inline constexpr int kSchemaVersion = 12;
+inline constexpr int kSchemaVersion = 13;
 
 // Statements for migration 001 (initial creation). The generated column
 // `taken_year` enables grouping by year without reparsing the date each time.
@@ -377,6 +377,26 @@ inline QStringList schemaV12Statements() {
     };
 }
 
+// Migration 013: store exposure program, metering mode, and sensor dimensions
+// on `files`, and republish existing library records to the change feed so
+// client mirrors pick them up once re-indexed.
+inline QStringList schemaV13Statements() {
+    return {
+        QStringLiteral("ALTER TABLE files ADD COLUMN exposure_program TEXT"),
+        QStringLiteral("ALTER TABLE files ADD COLUMN metering_mode TEXT"),
+        QStringLiteral("ALTER TABLE files ADD COLUMN sensor_width INTEGER"),
+        QStringLiteral("ALTER TABLE files ADD COLUMN sensor_height INTEGER"),
+        QStringLiteral("UPDATE library_files SET fingerprint = ''"),
+        QStringLiteral("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+                       "WHERE key = 'change_seq' AND EXISTS "
+                       "(SELECT 1 FROM library_files JOIN files ON files.id = library_files.file_id "
+                       "WHERE files.state = 'present')"),
+        QStringLiteral("UPDATE files SET change_seq = "
+                       "(SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'change_seq') "
+                       "WHERE state = 'present' AND id IN (SELECT file_id FROM library_files)"),
+    };
+}
+
 // Statements to execute to reach a given schema version. The repository
 // applies each missing version in order (see applyMigrations).
 inline QStringList migrationStatements(int version) {
@@ -393,6 +413,7 @@ inline QStringList migrationStatements(int version) {
     case 10: return schemaV10Statements();
     case 11: return schemaV11Statements();
     case 12: return schemaV12Statements();
+    case 13: return schemaV13Statements();
     default: return {};
     }
 }

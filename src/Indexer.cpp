@@ -430,6 +430,13 @@ bool Indexer::reconcileScope(const FolderRow& folder, const QString& scopePath, 
                     item.exif.originalWidth = size.width();
                     item.exif.originalHeight = size.height();
                 }
+                QSize sensor = ExifExtractor::sensorSize(item.exif.raw, raw);
+                if (sensor.isEmpty())
+                    sensor = size;
+                if (!sensor.isEmpty()) {
+                    item.exif.sensorWidth = sensor.width();
+                    item.exif.sensorHeight = sensor.height();
+                }
             }
 
             if (item.action != ChunkAction::Insert && item.action != ChunkAction::Update

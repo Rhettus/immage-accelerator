@@ -3,6 +3,15 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.19.0]
+
+### Added
+
+- Store and serve `exposure_program`, `metering_mode`, `sensor_width`, and
+  `sensor_height` in the photo catalog (schema 13) and library / change-feed
+  responses. Upgrading to schema 13 schedules a metadata refresh so existing
+  library entries backfill these fields and republish to client mirrors.
+
 ## [0.18.0]
 
 ### Added
