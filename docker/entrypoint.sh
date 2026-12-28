@@ -20,7 +20,8 @@ fi
 
 MORFPHOTO_BACKEND_PORT=8793
 if [ "${MORFPHOTO_TLS:-0}" = 1 ]; then
-    MORFPHOTO_BACKEND_PORT=8794
+    # 8794 belongs to the CLIP worker.
+    MORFPHOTO_BACKEND_PORT=8795
     hostname="${MORFPHOTO_TLS_HOSTNAME:-}"
     case "$hostname" in
         ""|*[!A-Za-z0-9.-]*|[.-]*|*[.-]|*..*)

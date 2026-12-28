@@ -4,6 +4,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -1464,6 +1465,21 @@ class TestLowMemory(unittest.TestCase):
         (folder / names[1]).unlink()
         with self.assertRaises(ValueError):
             mapped.find(self.root, "text", "abc")
+
+
+class TestContainerPorts(unittest.TestCase):
+    def test_tls_backend_and_clip_worker_use_different_ports(self):
+        def ports(path, pattern):
+            found = set(re.findall(pattern, (REPO_ROOT / path).read_text(), re.MULTILINE))
+            self.assertTrue(found, path)
+            return found
+
+        clip = ports("docker/clip/worker.py", r'\("127\.0\.0\.1", (\d+)\)')
+        tls = ports("docker/entrypoint.sh", r"^    MORFPHOTO_BACKEND_PORT=(\d+)$")
+        self.assertEqual(clip, ports("src/HttpServer.cpp", r"http://127\.0\.0\.1:(\d+)/"))
+        self.assertEqual(tls, ports("docker/Caddyfile", r"reverse_proxy 127\.0\.0\.1:(\d+)"))
+        public = ports("docker/Caddyfile", r"^https://.*:(\d+) \{")
+        self.assertEqual(len(clip | tls | public), 3)
 
 
 class TestPhotoApiKeepAliveGzip(unittest.TestCase):
