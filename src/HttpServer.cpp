@@ -12,6 +12,7 @@
 #include "morfphoto/Version.h"
 #include "morfphoto/PhotoApi.h"
 #include "morfphoto/PhotoModule.h"
+#include "morfphoto/FaceService.h"
 
 #include <QTcpServer>
 #include <QTimer>
@@ -240,6 +241,8 @@ void HttpServer::onSocketReadyRead(QTcpSocket* sock) {
             route = "thumbnail";
         else if (logPath == "/api/v1/search/semantic" || logPath == "/api/v1/search/embedding")
             route = "semantic";
+        else if (logPath.startsWith("/api/v1/faces/"))
+            route = "faces";
         else if (logPath == "/api/v1/index/status")
             route = "index-status";
         sock->setProperty("httpLogRoute", QString::fromLatin1(route));
@@ -288,6 +291,127 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
     if (path == "/api/v1/thumbnail" || path == "/api/v1/thumbnail/" ||
         path == "/api/v1/thumbnail/cached" || path == "/api/v1/thumbnail/cached/") {
         serveThumbnail(sock, method, queryString, path.contains("/cached"));
+        return;
+    }
+
+    if (path == "/api/v1/faces/changes" || path == "/api/v1/faces/photo" || path == "/api/v1/faces/crop") {
+        IModule* mod = m_registry ? m_registry->firstOfType(QStringLiteral("photo")) : nullptr;
+        auto* photos = qobject_cast<PhotoModule*>(mod);
+        FaceService* faces = photos ? photos->faceService() : nullptr;
+        if (!faces) {
+            reply(sock, 404, reasonFor(404), "{\"error\":\"faces_disabled\"}");
+            return;
+        }
+        if (path == "/api/v1/faces/changes") {
+            if (method != "GET") {
+                reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
+                return;
+            }
+            const QUrlQuery q(queryString);
+            const qint64 since = q.queryItemValue(QStringLiteral("since")).toLongLong();
+            bool limitOk = false;
+            const int rawLimit = q.queryItemValue(QStringLiteral("limit")).toInt(&limitOk);
+            const int limit = limitOk ? rawLimit : 500;
+            auto* watcher = new QFutureWatcher<QByteArray>(this);
+            connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+                    [this, sp = QPointer<QTcpSocket>(sock), watcher] {
+                const QByteArray payload = watcher->result();
+                watcher->deleteLater();
+                if (!sp || sp->state() == QAbstractSocket::UnconnectedState)
+                    return;
+                reply(sp, 200, reasonFor(200), payload,
+                      QByteArrayLiteral("application/json; charset=utf-8"), true);
+            });
+            watcher->setFuture(QtConcurrent::run(&m_apiReadPool, [faces, since, limit]() {
+                return toJson(faces->changesJson(since, limit));
+            }));
+            return;
+        }
+        if (path == "/api/v1/faces/photo") {
+            if (method != "POST") {
+                reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
+                return;
+            }
+            QJsonParseError pe;
+            const QJsonDocument doc = QJsonDocument::fromJson(body, &pe);
+            if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+                reply(sock, 400, reasonFor(400), "{\"error\":\"invalid_json\"}");
+                return;
+            }
+            const QString photoPath = doc.object().value(QStringLiteral("path")).toString().trimmed();
+            if (photoPath.isEmpty()) {
+                reply(sock, 400, reasonFor(400), "{\"error\":\"missing_path\"}");
+                return;
+            }
+            struct PhotoResp { int code = 200; QByteArray body; };
+            auto* watcher = new QFutureWatcher<PhotoResp>(this);
+            connect(watcher, &QFutureWatcher<PhotoResp>::finished, this,
+                    [this, sp = QPointer<QTcpSocket>(sock), watcher] {
+                const PhotoResp r = watcher->result();
+                watcher->deleteLater();
+                if (!sp || sp->state() == QAbstractSocket::UnconnectedState)
+                    return;
+                reply(sp, r.code, reasonFor(r.code), r.body);
+            });
+            watcher->setFuture(QtConcurrent::run(&m_apiReadPool, [faces, photoPath]() -> PhotoResp {
+                bool found = false;
+                QString err;
+                const QJsonObject obj = faces->photoJson(photoPath, &found, &err);
+                if (found)
+                    return {200, toJson(obj)};
+                if (!err.isEmpty())
+                    return {503, toJson(QJsonObject{{QStringLiteral("error"), err}})};
+                return {404, QByteArrayLiteral("{\"error\":\"photo_not_found\"}")};
+            }));
+            return;
+        }
+        // GET /api/v1/faces/crop
+        if (method != "GET") {
+            reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
+            return;
+        }
+        const QUrlQuery q(queryString);
+        const QString photoPath = q.queryItemValue(QStringLiteral("path"), QUrl::FullyDecoded);
+        bool xOk = false, yOk = false, wOk = false, hOk = false, sOk = false;
+        const double x = q.queryItemValue(QStringLiteral("x")).toDouble(&xOk);
+        const double y = q.queryItemValue(QStringLiteral("y")).toDouble(&yOk);
+        const double w = q.queryItemValue(QStringLiteral("w")).toDouble(&wOk);
+        const double h = q.queryItemValue(QStringLiteral("h")).toDouble(&hOk);
+        const int rawSize = q.queryItemValue(QStringLiteral("size")).toInt(&sOk);
+        const int size = sOk ? rawSize : 160;
+        if (photoPath.isEmpty() || !xOk || !yOk || !wOk || !hOk || w <= 0.0 || h <= 0.0) {
+            reply(sock, 400, reasonFor(400), "{\"error\":\"invalid_crop_params\"}");
+            return;
+        }
+        const QByteArray ifNoneMatch = sock->property("ifNoneMatch").toByteArray();
+        struct CropResp { int code = 200; QByteArray body; QByteArray etag; };
+        auto* watcher = new QFutureWatcher<CropResp>(this);
+        connect(watcher, &QFutureWatcher<CropResp>::finished, this,
+                [this, sp = QPointer<QTcpSocket>(sock), watcher, ifNoneMatch] {
+            const CropResp r = watcher->result();
+            watcher->deleteLater();
+            if (!sp || sp->state() == QAbstractSocket::UnconnectedState)
+                return;
+            if (r.code != 200) {
+                reply(sp, r.code, reasonFor(r.code), r.body);
+                return;
+            }
+            const QByteArray extra = r.etag.isEmpty()
+                ? QByteArrayLiteral("Cache-Control: private, max-age=86400\r\n")
+                : ("Cache-Control: private, max-age=86400\r\nETag: " + r.etag + "\r\n");
+            if (!r.etag.isEmpty() && etagMatches(ifNoneMatch, r.etag)) {
+                reply(sp, 304, reasonFor(304), QByteArray(), QByteArrayLiteral("image/jpeg"), false, extra);
+                return;
+            }
+            reply(sp, 200, reasonFor(200), r.body, QByteArrayLiteral("image/jpeg"), false, extra);
+        });
+        watcher->setFuture(QtConcurrent::run(&m_thumbnailPool, [faces, photoPath, x, y, w, h, size]() -> CropResp {
+            QByteArray etag;
+            const QByteArray jpeg = faces->cropJpeg(photoPath, x, y, w, h, size, &etag);
+            if (jpeg.isEmpty())
+                return {404, QByteArrayLiteral("{\"error\":\"crop_unavailable\"}"), {}};
+            return {200, jpeg, etag};
+        }));
         return;
     }
 

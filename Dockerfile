@@ -27,6 +27,7 @@ RUN apt-get update \
 COPY docker/clip/*.py /opt/morfphoto-clip/
 COPY --from=build /build/service/morfphoto /usr/local/bin/morfphoto
 COPY docker/morfphoto.json /etc/morfsystem/morfphoto/morfphoto.json
+COPY docker/face_prompts.f32 /usr/local/share/morfphoto/face_prompts.f32
 COPY docker/entrypoint.sh /usr/local/bin/morfphoto-entrypoint
 COPY docker/healthcheck.sh docker/supervise.py /usr/local/lib/morfphoto/
 COPY docker/Caddyfile /etc/morfsystem/morfphoto/Caddyfile

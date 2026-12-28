@@ -73,6 +73,10 @@ add_library(morfPhoto STATIC
     src/PhotoModule.cpp                   # domain module: assembles the photo service
     src/SourceManager.cpp                 # pushed SMB sources (mounted by privileged helper)
     src/PhotoApi.cpp                      # /api/v1 routing (delegated by HttpServer)
+    src/FaceDetect.cpp                    # YuNet/SFace/ArcFace pure math, alignment, crops, CLIP share
+    src/FaceOrt.cpp                       # dynamic ONNX Runtime C API wrapper (low-RAM NAS options)
+    src/FaceStore.cpp                     # isolated SQLite WAL store + monotonic seq delta feed
+    src/FaceService.cpp                   # low-priority background face worker + on-demand API
     include/morfphoto/PhotoTypes.h
     include/morfphoto/PhotoSchema.h
     include/morfphoto/PhotoRepository.h
@@ -85,6 +89,10 @@ add_library(morfPhoto STATIC
     include/morfphoto/PhotoModule.h
     include/morfphoto/SourceManager.h
     include/morfphoto/PhotoApi.h
+    include/morfphoto/FaceDetect.h
+    include/morfphoto/FaceOrt.h
+    include/morfphoto/FaceStore.h
+    include/morfphoto/FaceService.h
     include/morfphoto/IModule.h
     include/morfphoto/ModuleRegistry.h
     include/morfphoto/ServiceConfig.h
@@ -99,6 +107,13 @@ target_include_directories(morfPhoto PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+
+set(MORFPHOTO_ONNXRUNTIME_INCLUDE_DIR "" CACHE PATH "Optional external directory containing onnxruntime_c_api.h")
+if(MORFPHOTO_ONNXRUNTIME_INCLUDE_DIR)
+    target_include_directories(morfPhoto PRIVATE "${MORFPHOTO_ONNXRUNTIME_INCLUDE_DIR}")
+else()
+    target_include_directories(morfPhoto PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/vendor/onnxruntime")
+endif()
 
 target_link_libraries(morfPhoto
     PUBLIC  Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent
@@ -139,4 +154,8 @@ if(MORFPHOTO_BUILD_SMOKE)
     add_executable(morfphoto_smoke test/smoke_main.cpp)
     target_link_libraries(morfphoto_smoke PRIVATE morfPhoto::morfPhoto Qt6::Gui morfBeacon::morfBeacon)
     add_test(NAME smoke COMMAND morfphoto_smoke)
+
+    add_executable(morfphoto_faces_test test/test_faces.cpp)
+    target_link_libraries(morfphoto_faces_test PRIVATE morfPhoto::morfPhoto Qt6::Gui)
+    add_test(NAME faces COMMAND morfphoto_faces_test)
 endif()

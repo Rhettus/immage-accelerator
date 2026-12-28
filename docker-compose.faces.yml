@@ -1,0 +1,13 @@
+services:
+  morfphoto:
+    environment:
+      MORFPHOTO_FACES_DIR: /faces
+      MORFPHOTO_FACES_THREADS: ${MORFPHOTO_FACES_THREADS:-1}
+      MORFPHOTO_FACES_RECOGNIZER: ${MORFPHOTO_FACES_RECOGNIZER:-sface}
+      MORFPHOTO_FACES_DETECT_SIZE: ${MORFPHOTO_FACES_DETECT_SIZE:-1024}
+    volumes:
+      - type: bind
+        source: ${MORFPHOTO_FACES_DIR:?Set MORFPHOTO_FACES_DIR in .env}
+        target: /faces
+        bind:
+          create_host_path: false

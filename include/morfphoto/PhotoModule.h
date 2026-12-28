@@ -50,6 +50,7 @@ class PhotoRepository;
 struct LibraryIdList;
 class FolderWatcher;
 struct ThumbnailSupport;
+class FaceService;
 
 class PhotoModule : public IModule {
     Q_OBJECT
@@ -76,6 +77,7 @@ public:
     QJsonArray  focals() const;
     QJsonArray  years() const;
     QJsonObject indexStatus() const;
+    FaceService* faceService() const { return m_faceService.get(); }
     QJsonObject catalogCounts(bool indexing) const;
     QString     catalogRevision() const;
     // Compact export of present photos for the analysis layer (morfAnalytics).
@@ -330,6 +332,7 @@ private:
     QString m_progCurrentFolder;
     int     m_lastFoldersTotal = 0;
     std::atomic<bool> m_started{false};
+    std::unique_ptr<FaceService> m_faceService;
 };
 
 } // namespace morfphoto

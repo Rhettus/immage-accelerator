@@ -5,6 +5,7 @@
  */
 
 #include "morfphoto/PhotoModule.h"
+#include "morfphoto/FaceService.h"
 #include "morfphoto/PhotoRepository.h"
 #include "morfphoto/ExifExtractor.h"
 #include "morfphoto/PhotoScanner.h"
@@ -874,6 +875,30 @@ bool PhotoModule::start() {
         connect(m_thumbnailTimer, &QTimer::timeout, this, &PhotoModule::warmThumbnails);
         m_thumbnailTimer->start(1000);
     }
+
+    const QString facesDir = qEnvironmentVariable("MORFPHOTO_FACES_DIR").trimmed();
+    if (!facesDir.isEmpty()) {
+        FaceServiceConfig fcfg;
+        fcfg.facesDir = facesDir;
+        fcfg.catalogDbPath = m_dbPath;
+        fcfg.clipDir = qEnvironmentVariable("MORFPHOTO_CLIP_DIR").trimmed();
+        faceParseRecognizer(qEnvironmentVariable("MORFPHOTO_FACES_RECOGNIZER"), &fcfg.recognizer);
+        faceParseDetectSize(qEnvironmentVariable("MORFPHOTO_FACES_DETECT_SIZE"), &fcfg.detectSize);
+        const int envThreads = qEnvironmentVariableIntValue("MORFPHOTO_FACES_THREADS");
+        fcfg.threads = envThreads > 0 ? std::clamp(envThreads, 1, 16) : 1;
+
+        m_faceService = std::make_unique<FaceService>(
+            std::move(fcfg),
+            [this](const QString& path, int edge) -> QByteArray {
+                auto reader = thumbnailReader(/*requireCache=*/false, /*prewarm=*/false, edge);
+                return reader ? reader(path) : QByteArray{};
+            },
+            [this]() -> bool {
+                QMutexLocker lock(&m_stateMutex);
+                return m_indexing;
+            });
+        m_faceService->start();
+    }
     return true;
 }
 
@@ -935,6 +960,10 @@ void PhotoModule::submitRealtime() {
 
 void PhotoModule::stop() {
     m_started.store(false, std::memory_order_release);
+    if (m_faceService) {
+        m_faceService->stop();
+        m_faceService.reset();
+    }
     m_thumbnailEnabled.store(false, std::memory_order_release);
     m_prefetchPool.clear();
     m_prefetchPool.waitForDone();
@@ -1404,6 +1433,10 @@ QJsonObject PhotoModule::indexStatus() const {
         }
     }
     o["clip"] = clipStatus;
+    o["faces"] = m_faceService
+        ? m_faceService->statusJson()
+        : QJsonObject{{QStringLiteral("state"), QStringLiteral("disabled")},
+                      {QStringLiteral("enabled"), false}};
     const qint64 cachedThumbnails = m_thumbnailCached.load(std::memory_order_relaxed);
     o["thumbnails"] = QJsonObject{
         {"state", !m_thumbnailEnabled.load(std::memory_order_acquire) ? "disabled" : indexing ? "paused" :
