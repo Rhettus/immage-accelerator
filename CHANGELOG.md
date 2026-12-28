@@ -20,6 +20,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - CLIP inference no longer keeps its peak working memory allocated.
 - The container limits glibc to two heaps, so memory is returned after bursts of work.
 
+### Fixed
+
+- HTTPS and CLIP can be enabled together. Both used container port 8794, which stopped
+  the CLIP worker from starting. The HTTPS backend now uses 8795.
+
 ## [0.19.0]
 
 ### Added
