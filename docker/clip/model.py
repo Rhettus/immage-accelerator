@@ -15,6 +15,10 @@ import onnxruntime as ort
 from PIL import Image, ImageOps
 from tokenizers import Tokenizer
 
+import mapped
+from lazy import LazyResource
+from settings import release_memory, text_idle_seconds
+
 MODEL_REVISION = "6b7c523703ae26e39be4b03774966f8571c7f523"
 EMBEDDING_VERSION = MODEL_REVISION + ":thumbnail-center-crop-v1"
 ASSETS = {
@@ -52,9 +56,46 @@ def _session_options(threads):
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
+    # The arena keeps every peak allocation for the life of the session.
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
     if threads > 1:
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return options
+
+
+def plain_session(path, threads):
+    return ort.InferenceSession(
+        str(path),
+        sess_options=_session_options(threads),
+        providers=["CPUExecutionProvider"],
+    )
+
+
+def mapped_session(path, threads):
+    """Open a model from convert.py, leaving its weights in the mapped file."""
+    options = _session_options(threads)
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    # Prepacking would copy the weights to private memory.
+    options.add_session_config_entry("session.disable_prepacking", "1")
+    return ort.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"])
+
+
+def tower_loader(root, tower, threads):
+    """Verify a tower's files once and return a function that opens a session."""
+    root = Path(root)
+    source = f"onnx/{tower}_model.onnx"
+    try:
+        path = mapped.find(root, tower, ASSETS[source])
+    except ValueError as error:
+        print(f"CLIP {tower}: ignoring memory-mapped model: {error}", flush=True)
+        path = None
+    if path is not None:
+        print(f"CLIP {tower} using memory-mapped model", flush=True)
+        return lambda: mapped_session(path, threads)
+    verify_assets(root, (source,))
+    return lambda: session(root, tower, threads, cache_key="fp32")
 
 
 def _sanitize_cache_part(value):
@@ -122,11 +163,7 @@ def session(root, tower, threads, model_path=None, cache_key=None):
             except OSError:
                 pass
 
-    return ort.InferenceSession(
-        str(src),
-        sess_options=_session_options(threads),
-        providers=["CPUExecutionProvider"],
-    )
+    return plain_session(src, threads)
 
 
 def preprocess_image(preview) -> np.ndarray:
@@ -140,15 +177,15 @@ def preprocess_image(preview) -> np.ndarray:
 
 class TextModel:
     def __init__(self, root, threads):
-        verify_assets(root, ("onnx/text_model.onnx", "tokenizer.json"))
+        verify_assets(root, ("tokenizer.json",))
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
         self.tokenizer.enable_truncation(max_length=77)
         self.tokenizer.enable_padding(length=77, pad_id=49407, pad_token="<|endoftext|>")
         probe = self.tokenizer.encode("a photo of a cat")
         if probe.ids[:7] != [49406, 320, 1125, 539, 320, 2368, 49407]:
             raise ValueError("Incompatible CLIP tokenizer")
-        self.text_session = session(root, "text", threads)
-        self._input_names = tuple(item.name for item in self.text_session.get_inputs())
+        self._session = LazyResource(
+            tower_loader(root, "text", threads), text_idle_seconds(), release_memory)
         self._cache_lock = threading.Lock()
         self._cache = OrderedDict()
 
@@ -165,8 +202,10 @@ class TextModel:
             "input_ids": np.asarray([tokens.ids], dtype=np.int64),
             "attention_mask": np.asarray([tokens.attention_mask], dtype=np.int64),
         }
-        feed = {name: inputs[name] for name in self._input_names}
-        vec = normalize(self.text_session.run(["text_embeds"], feed)[0])
+        with self._session.use() as text_session:
+            feed = {item.name: inputs[item.name] for item in text_session.get_inputs()}
+            vec = normalize(text_session.run(["text_embeds"], feed)[0])
+            del text_session
         vec.flags.writeable = False
         with self._cache_lock:
             existing = self._cache.get(query)
@@ -194,8 +233,7 @@ class VisionModel:
             self.vision_session = session(root, "vision", threads, model_path=int8_path, cache_key="int8")
             print("CLIP vision using INT8 model", flush=True)
         else:
-            verify_assets(root, ("onnx/vision_model.onnx",))
-            self.vision_session = session(root, "vision", threads, cache_key="fp32")
+            self.vision_session = tower_loader(root, "vision", threads)()
 
     def embed_tensors(self, tensors):
         if not tensors:

@@ -3,6 +3,23 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `MORFPHOTO_LOW_MEMORY=1` configures the container for a NAS with 1 to 2 GB of RAM.
+- `docker/clip/convert.py` prepares memory-mapped CLIP models, whose weights the system
+  can reclaim under memory pressure. Existing embeddings stay valid.
+- `MORFPHOTO_RASTER_LIMIT_MB`, `MORFPHOTO_WRITE_CACHE_MB`, `MORFPHOTO_CLIP_DB_CACHE_MB`,
+  and `MORFPHOTO_CLIP_TEXT_IDLE_SECONDS`.
+
+### Changed
+
+- The CLIP text model is unloaded after five minutes without a search and loaded again by
+  the next one.
+- CLIP inference no longer keeps its peak working memory allocated.
+- The container limits glibc to two heaps, so memory is returned after bursts of work.
+
 ## [0.19.0]
 
 ### Added

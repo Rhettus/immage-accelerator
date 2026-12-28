@@ -18,6 +18,7 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 from backfill import PhotoApi, pass_catalog
 from index import EmbeddingIndex
 from model import EMBEDDING_VERSION, MODEL_REVISION, TextModel
+from settings import low_memory
 from search import SEARCH_CAPABILITIES, SeedNotIndexed, SemanticSearch
 from vision_worker import VisionWorker
 
@@ -161,7 +162,8 @@ def main():
     try:
         with ThreadingHTTPServer(("127.0.0.1", 8794), Handler) as server:
             print("CLIP worker ready", flush=True)
-            Thread(target=warmup_text, daemon=True).start()
+            if not low_memory():
+                Thread(target=warmup_text, daemon=True).start()
             Thread(target=backfill, daemon=True).start()
             server.serve_forever()
     finally:

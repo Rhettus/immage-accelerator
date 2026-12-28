@@ -78,7 +78,13 @@ constexpr auto kRasterThumbnailCacheVersion = "grid-400-raster-v1";
 // The old checkpoint file is left in place: it is a few bytes and harmless.
 constexpr auto kThumbnailWarmVersion = "grid-400-raw-v2-raster-v1";
 // Peak decode of a large 16-bit scan is several times its file size.
-constexpr int kRasterAllocationLimitMb = 1024;
+// MORFPHOTO_RASTER_LIMIT_MB lowers it; larger images then get no thumbnail.
+int rasterAllocationLimitMb() {
+    constexpr int kDefault = 1024;
+    bool ok = false;
+    const int limit = qEnvironmentVariableIntValue("MORFPHOTO_RASTER_LIMIT_MB", &ok);
+    return ok && limit > 0 && limit < kDefault ? limit : kDefault;
+}
 
 QImage readGridImage(QImageReader& reader, int edge) {
     const QSize size = reader.size();
@@ -148,7 +154,7 @@ bool isRasterStill(const QString& suffix) {
 // gray: 16-bit and float pixels are narrowed by Qt, alpha is flattened on white.
 QByteArray readRasterGridThumbnail(const QString& path, int targetEdge, int* thumbnailEdge) {
     QImageReader reader(path);
-    reader.setAllocationLimit(kRasterAllocationLimitMb);
+    reader.setAllocationLimit(rasterAllocationLimitMb());
     QImage image = readGridImage(reader, targetEdge);
     if (image.isNull())
         return {};
@@ -1018,6 +1024,13 @@ void PhotoModule::warmThumbnails() {
             m_thumbnailTimer->start(1000);
             return;
         }
+    }
+    // On a small machine, heavy background jobs take turns.
+    if (qEnvironmentVariableIntValue("MORFPHOTO_LOW_MEMORY") == 1
+        && (clipIsBusy(qEnvironmentVariable("MORFPHOTO_CLIP_DIR").trimmed())
+            || (m_faceService && m_faceService->isIndexing()))) {
+        m_thumbnailTimer->start(5000);
+        return;
     }
 
     m_thumbnailWarmStop = std::make_shared<std::atomic_bool>(false);

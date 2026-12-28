@@ -3,6 +3,7 @@
 """Comprehensive tests for Immage Accelerator CLIP worker (search, backfill, index)."""
 
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from threading import Event
+from unittest import mock
 
 import numpy as np
 
@@ -19,6 +21,8 @@ sys.path.insert(0, str(REPO_ROOT / "docker" / "clip"))
 
 from backfill import PhotoFailure, PhotoStalled, fingerprint, pass_catalog  # noqa: E402
 from index import EmbeddingIndex, parse_revision  # noqa: E402
+from lazy import LazyResource  # noqa: E402
+import mapped  # noqa: E402
 from search import SEARCH_CAPABILITIES, SeedNotIndexed, SemanticSearch, _build_where  # noqa: E402
 
 
@@ -1374,6 +1378,92 @@ class TestBackfill(unittest.TestCase):
         self.assertTrue(self.idx.is_failed(7, ("/photos/b7.jpg", 107, 1007)))
         self.assertTrue(self.idx.current(8, fingerprint("/photos/b8.jpg", 108, 1008)))
         self.assertEqual(events2[-1][0], "idle")
+
+
+class TestLowMemory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def _index(self, low):
+        with mock.patch.dict(os.environ, {"MORFPHOTO_LOW_MEMORY": "1" if low else "0"}):
+            index = EmbeddingIndex(self.root / "e.db", "v")
+        self.addCleanup(index.close)
+        return index
+
+    def test_half_precision_index_reads_existing_database(self):
+        vectors = np.random.default_rng(3).standard_normal((9000, 512), dtype=np.float32)
+        vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+        full = self._index(False)
+        for i, vector in enumerate(vectors):
+            full.store(i + 1, fingerprint(f"/p/{i}.jpg", 10, 20), vector, commit=False)
+        full.flush()
+        half = self._index(True)
+        self.assertEqual(half._vectors.dtype, np.float16)
+        # Every candidate, over a quarter, and a few: the three scoring paths.
+        for step in (1, 3, 50):
+            wanted = {i + 1: (f"/p/{i}.jpg", 10, 20) for i in range(0, 9000, step)}
+            a, count_a = full.rank(vectors[0], wanted, 20)
+            b, count_b = half.rank(vectors[0], wanted, 20)
+            self.assertEqual(count_a, count_b)
+            self.assertEqual(a[0][1], b[0][1])
+            np.testing.assert_allclose([s for s, _ in a], [s for s, _ in b], atol=1e-3)
+        rev = ("/p/7.jpg", 10, 20)
+        np.testing.assert_array_equal(half.vector_for(8, rev), vectors[7])
+        self.assertIsNone(half.vector_for(8, ("/p/7.jpg", 11, 20)))
+
+    def test_lazy_resource_unloads_when_idle_and_reloads(self):
+        loads, released = [], Event()
+        resource = LazyResource(lambda: loads.append(1) or object(), 0.05, released.set)
+        self.assertFalse(resource.loaded)
+        with resource.use() as first:
+            with resource.use() as second:
+                self.assertIs(first, second)
+            time.sleep(0.15)
+            self.assertTrue(resource.loaded)
+        self.assertTrue(released.wait(5))
+        self.assertFalse(resource.loaded)
+        with resource.use():
+            pass
+        self.assertEqual(len(loads), 2)
+
+    def test_lazy_resource_recovers_from_failed_load_and_can_stay_loaded(self):
+        outcomes = [OSError("disk"), "model"]
+
+        def load():
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        resource = LazyResource(load, 0)
+        with self.assertRaises(OSError):
+            with resource.use():
+                pass
+        with resource.use() as value:
+            self.assertEqual(value, "model")
+        self.assertTrue(resource.loaded)
+
+    def test_mapped_model_verification(self):
+        self.assertIsNone(mapped.find(self.root, "text", "abc"))
+        folder = self.root / mapped.DIRECTORY
+        folder.mkdir()
+        names = (mapped.model_name("text"), mapped.data_name("text"))
+        for name in names:
+            (folder / name).write_bytes(name.encode())
+        manifest = {"format": mapped.FORMAT, "source_sha256": "abc",
+                    "files": {name: mapped.sha256(folder / name) for name in names}}
+        mapped.manifest_path(self.root, "text").write_text(json.dumps(manifest))
+        self.assertEqual(mapped.find(self.root, "text", "abc"), folder / names[0])
+        with self.assertRaises(ValueError):
+            mapped.find(self.root, "text", "other")
+        (folder / names[1]).write_bytes(b"damaged")
+        with self.assertRaises(ValueError):
+            mapped.find(self.root, "text", "abc")
+        (folder / names[1]).unlink()
+        with self.assertRaises(ValueError):
+            mapped.find(self.root, "text", "abc")
 
 
 class TestPhotoApiKeepAliveGzip(unittest.TestCase):

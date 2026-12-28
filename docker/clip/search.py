@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from index import EMBEDDING_DIM
+from settings import db_cache_pragma, low_memory
 
 _LIBRARY_FILE_FILTERS = ("kind", "camera", "body", "iso", "aperture", "focal", "shutter")
 
@@ -296,6 +297,7 @@ class SemanticSearch:
         self._local = threading.local()
         self._cache_lock = threading.Lock()
         self._candidate_cache = OrderedDict()
+        self._max_cache_entries = 1 if low_memory() else self._MAX_CACHE_ENTRIES
 
     def close(self):
         conn = getattr(self._local, "conn", None)
@@ -335,7 +337,7 @@ class SemanticSearch:
         try:
             conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute("PRAGMA query_only = ON")
-            conn.execute("PRAGMA cache_size = -32768")
+            conn.execute(db_cache_pragma())
             conn.execute("PRAGMA temp_store = MEMORY")
             has_files_fts = bool(
                 conn.execute(
@@ -377,7 +379,7 @@ class SemanticSearch:
             with self._cache_lock:
                 self._candidate_cache[cache_key] = candidates
                 self._candidate_cache.move_to_end(cache_key)
-                while len(self._candidate_cache) > self._MAX_CACHE_ENTRIES:
+                while len(self._candidate_cache) > self._max_cache_entries:
                     self._candidate_cache.popitem(last=False)
             return (candidates, False) if track_hit else candidates
         finally:

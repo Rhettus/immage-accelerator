@@ -35,6 +35,8 @@ RUN chmod 0755 /usr/local/bin/morfphoto-entrypoint && mkdir -p /data /photos
 
 # Paths::stateDir uses this variable to store the database on the data volume.
 ENV STATE_DIRECTORY=/data
+# Limit the per-thread heaps that glibc keeps after a burst of work.
+ENV MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 8793
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
