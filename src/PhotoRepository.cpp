@@ -270,7 +270,10 @@ bool PhotoRepository::open(const QString& dbPath, bool readOnly) {
         // indexing pass each use a separate connection.
         q.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
         q.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
-        q.exec(QStringLiteral("PRAGMA cache_size = -65536"));
+        bool cacheOk = false;
+        const int cacheMb = qEnvironmentVariableIntValue("MORFPHOTO_WRITE_CACHE_MB", &cacheOk);
+        q.exec(QStringLiteral("PRAGMA cache_size = -%1")
+                   .arg(cacheOk && cacheMb > 0 && cacheMb <= 1024 ? cacheMb * 1024 : 65536));
         q.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
         q.exec(QStringLiteral("PRAGMA journal_size_limit = 67108864"));
     }

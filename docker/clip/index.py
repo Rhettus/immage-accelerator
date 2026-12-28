@@ -9,7 +9,10 @@ from pathlib import Path
 
 import numpy as np
 
+from settings import db_cache_pragma, low_memory
+
 EMBEDDING_DIM = 512
+_SCORE_CHUNK = 4096
 
 
 def parse_revision(fingerprint):
@@ -37,6 +40,8 @@ class EmbeddingIndex:
     def __init__(self, path, version):
         self.path = path
         self.version = version
+        # Half precision halves the vectors in memory; the database stays exact.
+        self._dtype = np.float16 if low_memory() else np.float32
         self._lock = threading.RLock()
         self._db_lock = threading.Lock()
         self._db = None
@@ -74,7 +79,7 @@ class EmbeddingIndex:
             capacity = max(1024, count)
             self._photo_ids = np.empty(capacity, dtype=np.int64)
             self._revisions = [None] * capacity
-            self._vectors = np.empty((capacity, EMBEDDING_DIM), dtype=np.float32, order="C")
+            self._vectors = np.empty((capacity, EMBEDDING_DIM), dtype=self._dtype, order="C")
             self._count = 0
 
             cursor = db.execute(
@@ -112,7 +117,7 @@ class EmbeddingIndex:
         db.execute("PRAGMA busy_timeout = 5000")
         db.execute("PRAGMA synchronous = NORMAL")
         db.execute("PRAGMA temp_store = MEMORY")
-        db.execute("PRAGMA cache_size = -32768")
+        db.execute(db_cache_pragma())
         try:
             db.execute("PRAGMA mmap_size = 268435456")
         except sqlite3.Error:
@@ -146,7 +151,7 @@ class EmbeddingIndex:
         new_capacity = capacity + max(1024, capacity // 4)
         new_ids = np.empty(new_capacity, dtype=np.int64)
         new_ids[:self._count] = self._photo_ids[:self._count]
-        new_vectors = np.empty((new_capacity, EMBEDDING_DIM), dtype=np.float32, order="C")
+        new_vectors = np.empty((new_capacity, EMBEDDING_DIM), dtype=self._dtype, order="C")
         new_vectors[:self._count] = self._vectors[:self._count]
         self._photo_ids = new_ids
         self._vectors = new_vectors
@@ -167,7 +172,31 @@ class EmbeddingIndex:
             slot = self._id_to_slot.get(photo_id)
             if slot is None or self._revisions[slot] != rev:
                 return None
-            return self._vectors[slot].copy()
+            if self._dtype == np.float32:
+                return self._vectors[slot].copy()
+        # Clients may store and compare this vector: read the exact one.
+        with self._db_lock:
+            row = self._ensure_db().execute(
+                "SELECT vector, fingerprint FROM embedding WHERE photo_id=? AND version=?",
+                (photo_id, self.version),
+            ).fetchone()
+        if row is None or parse_revision(row[1]) != rev:
+            return None
+        return np.frombuffer(row[0], dtype="<f4").astype(np.float32)
+
+    def _score(self, query, slots=None):
+        """Dot products of the query with every stored vector, or with some slots."""
+        if self._dtype == np.float32:
+            vectors = self._vectors[:self._count] if slots is None else self._vectors[slots]
+            return vectors @ query
+        # NumPy has no fast half-precision product: widen a chunk at a time.
+        total = self._count if slots is None else len(slots)
+        scores = np.empty(total, dtype=np.float32)
+        for start in range(0, total, _SCORE_CHUNK):
+            stop = min(start + _SCORE_CHUNK, total)
+            part = slice(start, stop) if slots is None else slots[start:stop]
+            scores[start:stop] = self._vectors[part].astype(np.float32) @ query
+        return scores
 
     def is_failed(self, photo_id, rev):
         if rev is None:
@@ -335,16 +364,16 @@ class EmbeddingIndex:
                 return [], 0
 
             if indexed == self._count:
-                scores = self._vectors[:self._count] @ query
+                scores = self._score(query)
                 matched_ids = self._photo_ids[:self._count]
             elif indexed * 4 >= self._count:
-                all_scores = self._vectors[:self._count] @ query
+                all_scores = self._score(query)
                 slot_arr = np.asarray(slots, dtype=np.intp)
                 scores = all_scores[slot_arr]
                 matched_ids = self._photo_ids[slot_arr]
             else:
                 slot_arr = np.asarray(slots, dtype=np.intp)
-                scores = self._vectors[slot_arr] @ query
+                scores = self._score(query, slot_arr)
                 matched_ids = self._photo_ids[slot_arr]
 
             neg_scores = -scores

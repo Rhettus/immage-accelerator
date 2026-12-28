@@ -32,6 +32,9 @@ struct FaceServiceConfig {
 // Background face indexing + on-demand query/crop service owned by PhotoModule.
 // Runs in a single low-priority thread, yields to catalog indexing and foreground
 // face requests, and unloads ONNX sessions after 60 s idle to keep NAS RAM low.
+// True while the CLIP worker is starting or indexing photos.
+bool clipIsBusy(const QString& clipDir);
+
 class FaceService {
 public:
     using PreviewFn    = std::function<QByteArray(const QString&, int)>;
@@ -47,6 +50,7 @@ public:
     void stop();
 
     QJsonObject statusJson() const;
+    bool isIndexing() const;
     QJsonObject changesJson(qint64 sinceSeq, int limit) const;
     QJsonObject photoJson(const QString& serverPath, bool* found, QString* error);
     QByteArray  cropJpeg(const QString& serverPath, double x, double y, double w, double h,

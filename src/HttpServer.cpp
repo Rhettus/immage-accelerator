@@ -133,10 +133,12 @@ HttpServer::HttpServer(ServiceConfig config, ModuleRegistry* registry, QObject* 
     connect(m_server, &QTcpServer::newConnection, this, &HttpServer::onNewConnection);
     m_proxyManager->setProxy(QNetworkProxy::NoProxy);
     // Environment takes precedence: a container secret should not have to live in a file.
-    m_apiReadPool.setMaxThreadCount(qBound(2, QThread::idealThreadCount(), 4));
+    const bool lowMemory = qEnvironmentVariableIntValue("MORFPHOTO_LOW_MEMORY") == 1;
+    m_apiReadPool.setMaxThreadCount(lowMemory ? 2 : qBound(2, QThread::idealThreadCount(), 4));
     m_statusPool.setMaxThreadCount(1);
-    m_thumbnailPool.setMaxThreadCount(qBound(4, QThread::idealThreadCount(), 8));
-    m_cachedThumbnailPool.setMaxThreadCount(8);
+    // Each of these threads may hold a decoded image.
+    m_thumbnailPool.setMaxThreadCount(lowMemory ? 2 : qBound(4, QThread::idealThreadCount(), 8));
+    m_cachedThumbnailPool.setMaxThreadCount(lowMemory ? 4 : 8);
     const QString envKey = qEnvironmentVariable("MORFPHOTO_API_KEY").trimmed();
     m_apiKey = (envKey.isEmpty() ? m_config.apiKey.trimmed() : envKey).toUtf8();
 }

@@ -40,6 +40,7 @@ Edit `.env`:
 | `MORFPHOTO_API_KEY` | No | Key that protects the API, in images with API key support. Empty means no key. |
 | `MORFPHOTO_EXIF_WORKERS` | No | Number of concurrent ExifTool readers (1–4). Default `2`. |
 | `MORFPHOTO_READ_CACHE_MB` | No | SQLite cache per API reader thread, in MiB. Default `16`. Raise it on a NAS with plenty of RAM. |
+| `MORFPHOTO_LOW_MEMORY` | No | Set to `1` on a machine with 1 to 2 GB of RAM. See [Small NAS](#small-nas). Default `0`. |
 | `MORFPHOTO_IMAGE` | No | Image to run, for example to pin a version. |
 
 For older deployments, update `docker-compose.yml` with the `MORFPHOTO_EXIF_WORKERS` and
@@ -187,6 +188,33 @@ Warming also decodes TIFF, PNG and BMP photos that have no embedded preview. A
 large scan takes a moment and its decode can use several times the file size in
 memory, so with many 100 MB+ scans lower `MORFPHOTO_THUMBNAIL_WORKERS`. The
 first start after upgrading revisits the whole library once.
+
+## Small NAS
+
+On a NAS with 1 to 2 GB of RAM, set `MORFPHOTO_LOW_MEMORY=1` in `.env` and remove any
+`MORFPHOTO_EXIF_WORKERS`, `MORFPHOTO_THUMBNAIL_WORKERS`, `MORFPHOTO_READ_CACHE_MB`, and
+`MORFPHOTO_CLIP_BATCH_SIZE` lines: a value set there takes precedence. The preset uses one
+worker per job and smaller caches, and makes thumbnail warming wait for CLIP and face
+indexing. TIFF, PNG and BMP files that need more than 256 MiB to decode get no thumbnail;
+raise `MORFPHOTO_RASTER_LIMIT_MB` to include them. CLIP vectors are kept in memory at half
+precision, which can swap photos whose scores are nearly equal.
+
+Semantic search also needs memory-mapped models. Prepare them once on a computer with
+about 3 GB of free RAM, because the conversion itself is too large for a small NAS:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v /path/to/clip/model:/model \
+    --entrypoint /opt/morfphoto-clip/bin/python \
+    ghcr.io/rhettus/immage-accelerator:VERSION /opt/morfphoto-clip/convert.py /model
+```
+
+`/path/to/clip/model` holds the pinned assets described in the README. Use an image version
+that includes `convert.py`. Copy the new `onnx_mapped` directory into
+`$MORFPHOTO_CLIP_DIR/model` on the NAS, next to `tokenizer.json`, and restart the container.
+The log then says `CLIP text using memory-mapped model`. The `onnx` directory is no longer
+needed there. The weights are unchanged, so existing embeddings are kept.
+
+With 1 GB of RAM, leave semantic search off.
 
 ## Migrate an existing morfPhoto deployment
 

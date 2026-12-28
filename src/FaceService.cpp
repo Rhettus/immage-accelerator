@@ -106,6 +106,14 @@ int previewEdgeFor(int detectSize) {
     return detectSize > 1600 ? 2400 : 1600;
 }
 
+struct ForegroundGuard {
+    std::atomic<int>& counter;
+    explicit ForegroundGuard(std::atomic<int>& c) : counter(c) { counter.fetch_add(1, std::memory_order_acq_rel); }
+    ~ForegroundGuard() { counter.fetch_sub(1, std::memory_order_acq_rel); }
+};
+
+} // namespace
+
 // When CLIP is enabled, let it finish warming before running face detection so
 // they do not compete for NAS CPU/RAM and faces immediately get CLIP person_share.
 // Disabled, idle, retrying, or errored CLIP never blocks face detection.
@@ -121,14 +129,6 @@ bool clipIsBusy(const QString& clipDir) {
     const QString st = doc.object().value(QStringLiteral("state")).toString();
     return st == QLatin1String("starting") || st == QLatin1String("warming");
 }
-
-struct ForegroundGuard {
-    std::atomic<int>& counter;
-    explicit ForegroundGuard(std::atomic<int>& c) : counter(c) { counter.fetch_add(1, std::memory_order_acq_rel); }
-    ~ForegroundGuard() { counter.fetch_sub(1, std::memory_order_acq_rel); }
-};
-
-} // namespace
 
 class FaceService::WorkerThread : public QThread {
 public:
@@ -218,6 +218,11 @@ QJsonObject FaceService::statusJson() const {
     if (!m_lastError.isEmpty())
         o["last_error"] = m_lastError;
     return o;
+}
+
+bool FaceService::isIndexing() const {
+    QMutexLocker lock(&m_stateMutex);
+    return m_state == QLatin1String("indexing");
 }
 
 QJsonObject FaceService::changesJson(qint64 sinceSeq, int limit) const {

@@ -15,6 +15,8 @@ from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 
+from settings import db_cache_pragma
+
 MAX_PREVIEW_BYTES = 32 * 1024 * 1024
 
 
@@ -157,7 +159,7 @@ def pass_catalog(catalog, api, vision, index, report, searching, indexing_poll_i
 
     with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA busy_timeout = 5000")
-        db.execute("PRAGMA cache_size = -32768")
+        db.execute(db_cache_pragma())
         db.execute("PRAGMA temp_store = MEMORY")
         rows = db.execute("""
             SELECT f.id, f.path, f.size, f.mtime
