@@ -12,10 +12,12 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QThreadStorage>
 #include <QUuid>
 
 namespace morfphoto {
@@ -53,6 +55,64 @@ bool execStmt(QSqlDatabase& db, const QString& sql, QString* error = nullptr) {
     return true;
 }
 
+struct ThreadDbMap {
+    QHash<uint64_t, QString> conns;
+    ~ThreadDbMap() {
+        for (const QString& c : std::as_const(conns)) {
+            {
+                QSqlDatabase db = QSqlDatabase::database(c, false);
+                if (db.isOpen())
+                    db.close();
+            }
+            QSqlDatabase::removeDatabase(c);
+        }
+    }
+};
+
+QThreadStorage<ThreadDbMap> g_threadDbs;
+
+QSqlDatabase threadDbFor(uint64_t storeId, const QString& dbPath) {
+    if (storeId == 0 || dbPath.isEmpty())
+        return {};
+    auto& map = g_threadDbs.localData().conns;
+    auto it = map.constFind(storeId);
+    if (it != map.constEnd()) {
+        QSqlDatabase existing = QSqlDatabase::database(it.value(), false);
+        if (existing.isOpen())
+            return existing;
+    }
+    const QString conn = QStringLiteral("morfphoto_faces_%1_%2").arg(storeId).arg(++g_connSeq);
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+    db.setDatabaseName(dbPath);
+    if (!db.open()) {
+        db = QSqlDatabase();
+        QSqlDatabase::removeDatabase(conn);
+        return {};
+    }
+    execStmt(db, QStringLiteral("PRAGMA busy_timeout = 5000"));
+    execStmt(db, QStringLiteral("PRAGMA foreign_keys = ON"));
+    execStmt(db, QStringLiteral("PRAGMA temp_store = MEMORY"));
+    map.insert(storeId, conn);
+    return db;
+}
+
+void closeThreadDbFor(uint64_t storeId) {
+    if (storeId == 0 || !g_threadDbs.hasLocalData())
+        return;
+    auto& map = g_threadDbs.localData().conns;
+    auto it = map.find(storeId);
+    if (it == map.end())
+        return;
+    const QString conn = it.value();
+    map.erase(it);
+    {
+        QSqlDatabase db = QSqlDatabase::database(conn, false);
+        if (db.isOpen())
+            db.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+}
+
 } // namespace
 
 FaceStore::FaceStore() = default;
@@ -72,17 +132,18 @@ bool FaceStore::open(const QString& dbPath, const QString& modelVersion, QString
         return false;
     }
 
-    m_connName = QStringLiteral("morfphoto_faces_%1").arg(++g_connSeq);
+    m_storeId = ++g_connSeq;
     m_dbPath = dbPath;
     m_modelVersion = modelVersion;
 
-    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connName);
+    const QString conn = QStringLiteral("morfphoto_faces_%1_%2").arg(m_storeId).arg(++g_connSeq);
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
     db.setDatabaseName(dbPath);
     if (!db.open()) {
         if (error) *error = db.lastError().text();
         db = QSqlDatabase();
-        QSqlDatabase::removeDatabase(m_connName);
-        m_connName.clear();
+        QSqlDatabase::removeDatabase(conn);
+        m_storeId = 0;
         return false;
     }
 
@@ -97,11 +158,12 @@ bool FaceStore::open(const QString& dbPath, const QString& modelVersion, QString
         if (!execStmt(db, p, error)) {
             db.close();
             db = QSqlDatabase();
-            QSqlDatabase::removeDatabase(m_connName);
-            m_connName.clear();
+            QSqlDatabase::removeDatabase(conn);
+            m_storeId = 0;
             return false;
         }
     }
+    g_threadDbs.localData().conns.insert(m_storeId, conn);
 
     const QStringList ddl = {
         QStringLiteral(
@@ -154,10 +216,9 @@ bool FaceStore::open(const QString& dbPath, const QString& modelVersion, QString
     for (const QString& stmt : ddl) {
         if (!execStmt(db, stmt, error)) {
             db.rollback();
-            db.close();
             db = QSqlDatabase();
-            QSqlDatabase::removeDatabase(m_connName);
-            m_connName.clear();
+            closeThreadDbFor(m_storeId);
+            m_storeId = 0;
             return false;
         }
     }
@@ -187,10 +248,9 @@ bool FaceStore::open(const QString& dbPath, const QString& modelVersion, QString
     if (!db.commit()) {
         if (error) *error = db.lastError().text();
         m_open = false;
-        db.close();
         db = QSqlDatabase();
-        QSqlDatabase::removeDatabase(m_connName);
-        m_connName.clear();
+        closeThreadDbFor(m_storeId);
+        m_storeId = 0;
         return false;
     }
     return true;
@@ -200,13 +260,8 @@ void FaceStore::close() {
     QMutexLocker lock(&m_mutex);
     if (!m_open)
         return;
-    {
-        QSqlDatabase db = QSqlDatabase::database(m_connName, false);
-        if (db.isOpen())
-            db.close();
-    }
-    QSqlDatabase::removeDatabase(m_connName);
-    m_connName.clear();
+    closeThreadDbFor(m_storeId);
+    m_storeId = 0;
     m_open = false;
 }
 
@@ -216,7 +271,7 @@ bool FaceStore::isOpen() const {
 }
 
 QString FaceStore::metaGetLocked(const QString& key) const {
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral("SELECT value FROM meta WHERE key = ?"));
     q.addBindValue(key);
@@ -226,7 +281,7 @@ QString FaceStore::metaGetLocked(const QString& key) const {
 }
 
 bool FaceStore::metaSetLocked(const QString& key, const QString& value) {
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "INSERT INTO meta(key, value) VALUES (?, ?) "
@@ -268,7 +323,7 @@ void FaceStore::diffCatalog(const QVector<FaceCatalogEntry>& rows,
         return;
     }
 
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     struct Stored { QString fp; QString model; int deleted; };
     QHash<QString, Stored> stored;
     {
@@ -320,7 +375,7 @@ bool FaceStore::findCompanion(const QString& serverPath, int width, int height,
     if (!prefix.endsWith(QLatin1Char('/')))
         prefix += QLatin1Char('/');
 
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "SELECT server_path, width, height FROM face_photos "
@@ -379,7 +434,7 @@ bool FaceStore::storePhoto(qint64 photoId, const QString& serverPath, qint64 siz
     if (!m_open)
         return false;
 
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
         return false;
@@ -481,7 +536,7 @@ bool FaceStore::recordFailure(const QString& serverPath, qint64 size, qint64 mti
     QMutexLocker lock(&m_mutex);
     if (!m_open)
         return false;
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "INSERT INTO failed_photos(server_path, fingerprint, model, error) VALUES (?, ?, ?, ?) "
@@ -499,7 +554,7 @@ int FaceStore::markDeleted(const QSet<QString>& presentPaths) {
     if (!m_open)
         return 0;
 
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QStringList removed;
     {
         QSqlQuery q(db);
@@ -540,7 +595,7 @@ QVector<std::pair<QString, qint64>> FaceStore::photosMissingPersonShare(int limi
     if (!m_open)
         return out;
     const int cap = std::clamp(limit, 1, 1000);
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "SELECT server_path, photo_id FROM face_photos "
@@ -559,7 +614,7 @@ bool FaceStore::updatePersonShare(const QString& serverPath, float personShare) 
     QMutexLocker lock(&m_mutex);
     if (!m_open)
         return false;
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     if (!db.transaction())
         return false;
     const qint64 seq = nextSeqLocked();
@@ -597,7 +652,7 @@ QJsonObject FaceStore::serializePhotoLocked(const QString& serverPath, qint64 mt
 
     QJsonArray facesArr;
     if (!deleted) {
-        QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+        QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
         QSqlQuery fq(db);
         fq.prepare(QStringLiteral(
             "SELECT id, x, y, w, h, score, lm, frontal, roll, aligned, strength, emb "
@@ -648,7 +703,7 @@ QJsonObject FaceStore::changesSince(qint64 sinceSeq, int limit) const {
         return out;
     }
 
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "SELECT server_path, mtime, size, width, height, model, "
@@ -690,7 +745,7 @@ QJsonObject FaceStore::getPhoto(const QString& serverPath, bool* found) const {
     if (found) *found = false;
     if (!m_open)
         return {};
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "SELECT server_path, mtime, size, width, height, model, "
@@ -714,7 +769,7 @@ FaceStoreStats FaceStore::stats() const {
     FaceStoreStats s;
     if (!m_open)
         return s;
-    QSqlDatabase db = QSqlDatabase::database(m_connName, false);
+    QSqlDatabase db = threadDbFor(m_storeId, m_dbPath);
     {
         QSqlQuery q(db);
         q.prepare(QStringLiteral("SELECT COUNT(*) FROM face_photos WHERE deleted = 0 AND model = ?"));

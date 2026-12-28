@@ -16,6 +16,7 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include "morfphoto/FaceDetect.h"
 #include "morfphoto/FaceOrt.h"
@@ -253,6 +254,25 @@ void testFaceStoreDeltaAndCompanion() {
     CHECK(sharePage["items"].toArray().size() == 1 &&
           std::abs(sharePage["items"].toArray()[0].toObject()["person_share"].toDouble() - 0.12) < 1e-4,
           "delta feed emits updated person_share");
+
+    // Cross-thread access (worker QThread reading/writing a store opened on the main thread)
+    bool workerOk = false;
+    qint64 workerHighWater = 0;
+    QThread* worker = QThread::create([&]() {
+        DetectedFace wf = df;
+        wf.x = 0.3f;
+        QString werr;
+        if (store.storePhoto(99, QStringLiteral("/photos/2026/thread.jpg"), 555, 1700000100,
+                             1000, 800, {wf}, 0.55f, QString(), nullptr, &werr)) {
+            const FaceStoreStats st = store.stats();
+            workerHighWater = st.highWater;
+            workerOk = (st.indexed >= 1 && st.facesFound >= 1);
+        }
+    });
+    worker->start();
+    worker->wait(5000);
+    delete worker;
+    CHECK(workerOk && workerHighWater > 0, "FaceStore works safely from a worker QThread");
 
     // Switching model version rotates catalog_id
     const QString oldCatalog = store.catalogId();

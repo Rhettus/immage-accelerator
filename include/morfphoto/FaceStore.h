@@ -89,10 +89,10 @@ private:
                                      qint64 seq, bool deleted) const;
 
     mutable QMutex m_mutex;
-    QString m_connName;
-    QString m_dbPath;
-    QString m_modelVersion;
-    bool    m_open = false;
+    uint64_t m_storeId = 0;
+    QString  m_dbPath;
+    QString  m_modelVersion;
+    bool     m_open = false;
 };
 
 } // namespace morfphoto
