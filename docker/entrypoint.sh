@@ -112,12 +112,61 @@ run_clip_worker() {
     done
 }
 
+download_face_asset() {
+    rel="$1"
+    expected_sha="$2"
+    dest="$MORFPHOTO_FACES_DIR/models/$rel"
+    if [ -f "$dest" ]; then
+        got="$(sha256sum "$dest" | awk '{print $1}')"
+        if [ "$got" = "$expected_sha" ]; then
+            return 0
+        fi
+        echo "Immage Accelerator: face model $rel checksum mismatch, re-downloading" >&2
+    fi
+    mkdir -p "$(dirname "$dest")"
+    url="https://media.githubusercontent.com/media/opencv/opencv_zoo/47534e27c9851bb1128ccc0102f1145e27f23f98/models/$rel"
+    part="$dest.part.$$"
+    tries=0
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        if curl -fsSL --retry 2 --connect-timeout 15 -o "$part" "$url"; then
+            got="$(sha256sum "$part" | awk '{print $1}')"
+            if [ "$got" = "$expected_sha" ]; then
+                mv -f "$part" "$dest"
+                echo "Immage Accelerator: downloaded face model $rel" >&2
+                return 0
+            fi
+            echo "Immage Accelerator: downloaded $rel failed SHA-256 verification" >&2
+        else
+            echo "Immage Accelerator: could not download face model $rel (attempt $tries/3)" >&2
+        fi
+        rm -f "$part"
+        sleep 5
+    done
+    return 1
+}
+
+ensure_face_models() {
+    download_face_asset \
+        "face_detection_yunet/face_detection_yunet_2023mar.onnx" \
+        "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" || true
+    if [ "${MORFPHOTO_FACES_RECOGNIZER:-sface}" != "arcface" ]; then
+        download_face_asset \
+            "face_recognition_sface/face_recognition_sface_2021dec.onnx" \
+            "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79" || true
+    fi
+}
+
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 
 if [ -n "${MORFPHOTO_CLIP_DIR:-}" ]; then
     run_clip_worker &
+fi
+
+if [ -n "${MORFPHOTO_FACES_DIR:-}" ] && [ "${MORFPHOTO_FACES_DOWNLOAD:-1}" = 1 ]; then
+    ensure_face_models &
 fi
 
 if [ "${MORFPHOTO_TLS:-0}" = 1 ]; then

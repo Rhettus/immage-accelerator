@@ -328,3 +328,27 @@ The `thumbnails.cached` index-status counter reports JPEG files currently on
 thumbnail-cache storage, including files written before the last container
 restart. Immage Accelerator refreshes the count in the background about every 30 seconds
 while thumbnail warming is available.
+
+### Face detection on the NAS
+
+Add `docker-compose.faces.yml` to the Compose files used for the deployment.
+Set `MORFPHOTO_FACES_DIR` in `.env` to a writable directory on NAS storage,
+for example `/storage/morfphoto/faces`. The directory must already exist and be
+writable by the configured PUID and PGID.
+
+By default (`MORFPHOTO_FACES_DOWNLOAD=1`), the container downloads the pinned
+YuNet (`face_detection_yunet_2023mar.onnx`) and SFace
+(`face_recognition_sface_2021dec.onnx`) models (~39 MB total, verified by
+SHA-256) into `$MORFPHOTO_FACES_DIR/models/` on first startup. Set
+`MORFPHOTO_FACES_DOWNLOAD=0` for offline deployments and place those files
+there manually. Optional tuning variables: `MORFPHOTO_FACES_THREADS` (default
+`1`), `MORFPHOTO_FACES_DETECT_SIZE` (`1024`, `1600`, or `2048`), and
+`MORFPHOTO_FACES_RECOGNIZER` (`sface` default; `arcface` requires placing
+`w600k_r50.onnx` in `$MORFPHOTO_FACES_DIR/models/`).
+
+When CLIP is also enabled, face detection waits until CLIP finishes warming so
+both do not compete for NAS CPU/RAM and faces immediately receive CLIP
+`person_share` scores. Check the `faces` object of `GET /api/v1/index/status`
+for progress. Clients sync changes via `GET /api/v1/faces/changes?since=<seq>`,
+query single photos via `POST /api/v1/faces/photo`, and fetch face crops via
+`GET /api/v1/faces/crop`.
