@@ -29,7 +29,7 @@ jobs:
       - name: Run C++ smoke tests
         run: |
           cmake -S . -B build -G Ninja -DMORFPHOTO_BUILD_SMOKE=ON
-          cmake --build build --target morfphoto_smoke morfphoto_faces_test
+          cmake --build build --target morfphoto_smoke morfphoto_faces_test morfphoto_edited_test
           ctest --test-dir build --output-on-failure
 
       - name: Run CLIP worker tests
