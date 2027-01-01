@@ -19,7 +19,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
+#include <QCoreApplication>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -300,7 +300,7 @@ static void http(const QString& base) {
 
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    QGuiApplication app(argc, argv);
+    QCoreApplication app(argc, argv);
     QTemporaryDir dir;
     store(dir.path());
     http(dir.path());
