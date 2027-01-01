@@ -46,6 +46,10 @@ private:
                        const QByteArray& path, const QByteArray& body);
     void serveThumbnail(QTcpSocket* sock, const QByteArray& method,
                         const QString& queryString, bool requireCache, int edge = 400);
+    void serveEditedThumbnail(QTcpSocket* sock, const QByteArray& method,
+                              const QString& queryString, const QByteArray& body);
+    // Answers an upload whose body is not wanted, and throws the body away.
+    void refuseUpload(QTcpSocket* sock, int code, const QByteArray& body);
     QByteArray buildStatusJson() const;
     void reply(QTcpSocket* sock, int code, const QByteArray& reason, const QByteArray& body,
                const QByteArray& contentType = QByteArrayLiteral("application/json; charset=utf-8"),
@@ -64,6 +68,7 @@ private:
     int                    m_thumbnailRequests = 0;
     QThreadPool            m_cachedThumbnailPool;
     int                    m_cachedThumbnailRequests = 0;
+    int                    m_uploadRequests = 0;
     int                    m_semanticRequests = 0;
 };
 

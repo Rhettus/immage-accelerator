@@ -12,6 +12,7 @@
 #include "morfphoto/Version.h"
 #include "morfphoto/PhotoApi.h"
 #include "morfphoto/PhotoModule.h"
+#include "morfphoto/EditedThumbnails.h"
 #include "morfphoto/FaceService.h"
 
 #include <QTcpServer>
@@ -39,7 +40,9 @@
 #include <zlib.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -47,6 +50,8 @@ namespace morfphoto {
 
 namespace {
 constexpr int kMaxRequestBytes = 65536;
+constexpr int kMaxUploadsInFlight = 8;
+constexpr auto kEditedThumbnailPath = "/api/v1/thumbnail/edited";
 
 QByteArray toJson(const QJsonObject& o) {
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
@@ -74,6 +79,10 @@ QByteArray reasonFor(int code) {
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
         case 409: return "Conflict";
+        case 411: return "Length Required";
+        case 413: return "Content Too Large";
+        case 415: return "Unsupported Media Type";
+        case 507: return "Insufficient Storage";
         case 502: return "Bad Gateway";
         case 503: return "Service Unavailable";
         default:  return "OK";
@@ -151,6 +160,9 @@ bool HttpServer::start() {
     if (m_config.httpPort == 0)
         return false;
     m_uptime.start();
+    if (auto* photos = qobject_cast<PhotoModule*>(
+            m_registry ? m_registry->firstOfType(QStringLiteral("photo")) : nullptr))
+        photos->setUploadsAllowed(!m_apiKey.isEmpty());
     QHostAddress addr(m_config.bindAddress);
     if (addr.isNull())
         addr = QHostAddress(QHostAddress::AnyIPv4);
@@ -195,10 +207,29 @@ void HttpServer::onSocketReadyRead(QTcpSocket* sock) {
     }
 
     const QByteArray headerBlock = buf.left(headerEnd);
+    // An uploaded thumbnail is larger than any other request. Who sends it, and how much,
+    // is settled from its headers, before its body is taken in.
+    const QList<QByteArray> request = headerBlock.left(headerBlock.indexOf("\r\n")).split(' ');
+    const bool upload = request.value(0) == "PUT" && request.value(1).split('?').value(0) == kEditedThumbnailPath;
+    if (upload) {
+        const int length = contentLength(headerBlock);
+        if (isCrossOriginWrite("PUT", headerValue(headerBlock, "Origin"), headerValue(headerBlock, "Host")))
+            return refuseUpload(sock, 403, "{\"error\":\"cross_origin_forbidden\"}");
+        // Without a key anyone on the network may read, but not add pictures.
+        if (m_apiKey.isEmpty())
+            return refuseUpload(sock, 403, "{\"error\":\"api_key_required\"}");
+        if (!isAuthorized(headerValue(headerBlock, "Authorization"), m_apiKey))
+            return refuseUpload(sock, 401, "{\"error\":\"unauthorized\"}");
+        if (length <= 0)
+            return refuseUpload(sock, 411, "{\"error\":\"length_required\"}");
+        if (length > EditedThumbnails::kMaxUploadBytes)
+            return refuseUpload(sock, 413, "{\"error\":\"thumbnail_too_large\"}");
+    }
+    const int maxBytes = upload ? EditedThumbnails::kMaxUploadBytes + kMaxRequestBytes : kMaxRequestBytes;
     const int needed = qMax(0, contentLength(headerBlock));
     const int bodyStart = headerEnd + 4;
     if (buf.size() - bodyStart < needed) {
-        if (buf.size() > kMaxRequestBytes) { sock->abort(); return; }
+        if (buf.size() > maxBytes) { sock->abort(); return; }
         sock->setProperty("buf", buf);
         return;
     }
@@ -279,6 +310,11 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
     int        code   = 200;
     QByteArray reason = "OK";
     QByteArray out;
+
+    if (path == kEditedThumbnailPath) {
+        serveEditedThumbnail(sock, method, queryString, body);
+        return;
+    }
 
     if (path == "/api/v1/thumbnail/variant") {
         const QString edge = QUrlQuery(queryString).queryItemValue(QStringLiteral("edge"));
@@ -650,6 +686,111 @@ void HttpServer::serveThumbnail(QTcpSocket* sock, const QByteArray& method,
             const qint64 queueMs = queued.elapsed();
             auto jpeg = read(path);
             return ThumbnailResult{std::move(jpeg), queueMs, queued.elapsed() - queueMs};
+        }));
+}
+
+void HttpServer::refuseUpload(QTcpSocket* sock, int code, const QByteArray& body) {
+    disconnect(sock, &QTcpSocket::readyRead, this, nullptr);
+    sock->setProperty("buf", QByteArray());
+    // Closing with unread data resets the connection, and the client would not see why
+    // it was refused: what still comes is read and dropped, for a moment.
+    connect(sock, &QTcpSocket::readyRead, sock, [sock] { sock->readAll(); });
+    sock->write("HTTP/1.1 " + QByteArray::number(code) + " " + reasonFor(code)
+                + "\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "
+                + QByteArray::number(body.size()) + "\r\n"
+                + (code == 401 ? QByteArrayLiteral("WWW-Authenticate: Bearer\r\n") : QByteArray())
+                + "Connection: close\r\n\r\n" + body);
+    QTimer::singleShot(2000, sock, &QTcpSocket::disconnectFromHost);
+    QTimer::singleShot(10000, sock, &QTcpSocket::abort);
+}
+
+// GET ?path=&version=&edge=&renderer=   the edited thumbnail, if it is still the edit's
+// PUT ?path=&version=&sidecar=&data=&size=&mtime=&renderer=   a JPEG rendered by Immage
+void HttpServer::serveEditedThumbnail(QTcpSocket* sock, const QByteArray& method,
+                                      const QString& queryString, const QByteArray& body) {
+    const bool put = method == "PUT";
+    if (!put && method != "GET") {
+        reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
+        return;
+    }
+    const QUrlQuery q(queryString);
+    const auto text = [&q](const char* name) { return q.queryItemValue(QLatin1String(name), QUrl::FullyDecoded); };
+    const auto number = [&text](const char* name, qint64 fallback, qint64 max, bool* ok) {
+        const QString value = text(name);
+        if (value.isEmpty())
+            return fallback;
+        bool good = false;
+        const qint64 n = value.toLongLong(&good);
+        if (!good || n < 0 || n > max)
+            *ok = false;
+        return n;
+    };
+    bool ok = true;
+    EditedThumbnails::Upload upload;
+    upload.path = text("path");
+    upload.version = static_cast<int>(number("version", 0, EditedThumbnails::kMaxVersion, &ok));
+    upload.renderer = static_cast<int>(number("renderer", 0, 1000000, &ok));
+    const int edge = static_cast<int>(number("edge", 400, EditedThumbnails::kMaxEdge, &ok));
+    if (put) {
+        const auto isHash = [](const QByteArray& h) {
+            return h.size() == 64 && std::all_of(h.begin(), h.end(), [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+        };
+        upload.sidecarHash = text("sidecar").toLatin1();
+        upload.dataHash = text("data").toLatin1();
+        upload.size = number("size", -1, std::numeric_limits<qint64>::max(), &ok);
+        upload.mtime = number("mtime", -1, std::numeric_limits<qint64>::max(), &ok);
+        upload.jpeg = body;
+        ok = ok && upload.size >= 0 && upload.mtime >= 0 && isHash(upload.sidecarHash)
+            && (upload.dataHash == "-" || isHash(upload.dataHash));
+    }
+    if (!ok || upload.path.isEmpty()) {
+        reply(sock, 400, reasonFor(400), "{\"error\":\"invalid_parameters\"}");
+        return;
+    }
+    IModule* mod = m_registry ? m_registry->firstOfType(QStringLiteral("photo")) : nullptr;
+    const auto* photos = qobject_cast<PhotoModule*>(mod);
+    const auto store = photos ? photos->editedThumbnails() : nullptr;
+    if (!store) {
+        reply(sock, 404, reasonFor(404), "{\"error\":\"edited_thumbnails_disabled\"}");
+        return;
+    }
+    int& requests = put ? m_uploadRequests : m_cachedThumbnailRequests;
+    if (requests >= (put ? kMaxUploadsInFlight : 128)) {
+        reply(sock, 503, reasonFor(503), "{\"error\":\"thumbnail_unavailable\"}");
+        return;
+    }
+    ++requests;
+    auto* watcher = new QFutureWatcher<EditedThumbnails::Result>(this);
+    connect(watcher, &QFutureWatcher<EditedThumbnails::Result>::finished, this,
+            [this, socket = QPointer<QTcpSocket>(sock), watcher, put] {
+        --(put ? m_uploadRequests : m_cachedThumbnailRequests);
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        if (!socket || socket->state() == QAbstractSocket::UnconnectedState)
+            return;
+        if (result.code != 200) {
+            const QByteArray error = result.code == 409 ? "edit_changed" : result.code == 415 ? "invalid_jpeg"
+                : result.code == 507 ? "no_space" : "thumbnail_not_found";
+            reply(socket, result.code, reasonFor(result.code), "{\"error\":\"" + error + "\"}");
+            return;
+        }
+        // Asked about every time: the edit may have changed since.
+        const QByteArray headers = "Cache-Control: no-cache\r\nETag: " + result.etag + "\r\n";
+        if (put)
+            reply(socket, 200, reasonFor(200), "{\"status\":\"ok\"}",
+                  QByteArrayLiteral("application/json; charset=utf-8"), false, headers);
+        else if (etagMatches(socket->property("ifNoneMatch").toByteArray(), result.etag))
+            reply(socket, 304, reasonFor(304), "", "image/jpeg", true, headers);
+        else
+            reply(socket, 200, reasonFor(200), result.jpeg, "image/jpeg", true, headers);
+    });
+    watcher->setFuture(QtConcurrent::run(put ? &m_thumbnailPool : &m_cachedThumbnailPool,
+        [store, resolve = photos->photoResolver(), upload, edge, put]() mutable -> EditedThumbnails::Result {
+            upload.path = resolve(upload.path);
+            if (upload.path.isEmpty())
+                return {};
+            return put ? store->put(upload) : store->get(upload.path, upload.version, edge, upload.renderer);
         }));
 }
 

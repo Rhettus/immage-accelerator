@@ -49,6 +49,7 @@ namespace morfphoto {
 class PhotoRepository;
 struct LibraryIdList;
 class FolderWatcher;
+class EditedThumbnails;
 struct ThumbnailSupport;
 class FaceService;
 
@@ -112,6 +113,13 @@ public:
     // clients such as PhotoHub. Verify `path` is under an allowed root and points to an
     // existing file. If unavailable, set *ok=false and return empty data.
     std::function<QByteArray(const QString&)> thumbnailReader(bool requireCache, bool prewarm = false, int edge = 400) const;
+    // The cleaned path of a photo under an allowed root, or empty. It reads the
+    // disk, so call it on a worker; it holds nothing of the module.
+    std::function<QString(const QString&)> photoResolver() const;
+    // Thumbnails of edited photos uploaded by Immage; null without a thumbnail cache.
+    std::shared_ptr<EditedThumbnails> editedThumbnails() const { return m_editedThumbnails; }
+    // Set once by HttpServer: uploads need an API key, and are only announced with one.
+    void setUploadsAllowed(bool allowed) { m_uploadsAllowed.store(allowed); }
     // Write context (morfPhoto is the ONLY writer of `.morfphoto.json`). `context` and
     // `subject` are REQUIRED and must use the frozen vocabulary. Atomically write the
     // file, then update the projection. Returns false and sets *error if the directory
@@ -245,6 +253,8 @@ private:
     std::shared_ptr<std::atomic_bool> m_thumbnailWarmStop;
     std::shared_ptr<std::atomic<qint64>> m_thumbnailWrites = std::make_shared<std::atomic<qint64>>(0);
     std::shared_ptr<ThumbnailSupport> m_thumbnailSupport;
+    std::shared_ptr<EditedThumbnails> m_editedThumbnails;
+    std::atomic<bool> m_uploadsAllowed{false};
     std::atomic<qint64> m_thumbnailChecked{0};
     std::atomic<qint64> m_thumbnailCached{-1};
     qint64 m_thumbnailLastWrites = 0;

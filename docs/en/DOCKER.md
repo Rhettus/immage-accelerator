@@ -189,6 +189,23 @@ large scan takes a moment and its decode can use several times the file size in
 memory, so with many 100 MB+ scans lower `MORFPHOTO_THUMBNAIL_WORKERS`. The
 first start after upgrading revisits the whole library once.
 
+### Thumbnails of edited photos
+
+Immage Accelerator cannot render a darktable edit. Immage renders it and uploads the
+thumbnail, which the other computers then use. They are kept in `edited/` in the
+thumbnail cache, up to `MORFPHOTO_EDITED_THUMBNAILS_MAX_MB` (2048 by default; 0 turns
+them off). Past the limit, those longest unused go first.
+
+- Uploads need an API key (`MORFPHOTO_API_KEY`). Without one they are refused, as
+  anyone on the network could otherwise add pictures. Every client with the key can
+  upload, so give it only to computers you trust. Without HTTPS the key is sent
+  unencrypted.
+- At every request the server compares the photo, its `.xmp` sidecar and its `.dtdata`
+  file on disk with those the thumbnail was made from. If one changed, the thumbnail is
+  deleted and Immage renders a new one.
+- An upload is decoded and encoded again, without its metadata. Nothing is written in
+  the photo directory. Deleting `edited/` is safe.
+
 ## Small NAS
 
 On a NAS with 1 to 2 GB of RAM, set `MORFPHOTO_LOW_MEMORY=1` in `.env` and remove any

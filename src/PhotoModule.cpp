@@ -5,6 +5,7 @@
  */
 
 #include "morfphoto/PhotoModule.h"
+#include "morfphoto/EditedThumbnails.h"
 #include "morfphoto/FaceService.h"
 #include "morfphoto/PhotoRepository.h"
 #include "morfphoto/ExifExtractor.h"
@@ -778,6 +779,13 @@ PhotoModule::PhotoModule(const QString& id, const QJsonObject& params, QObject* 
     m_library = params.value(QStringLiteral("xmp")).toObject().value(QStringLiteral("enabled")).toBool(false);
     m_instanceId = s_moduleInstanceCounter.fetch_add(1, std::memory_order_relaxed) + 1;
     m_thumbnailSupport = std::make_shared<ThumbnailSupport>(m_exiftoolBinary, m_stayOpen, m_thumbnailWorkers);
+
+    const QString thumbnailDir = qEnvironmentVariable("MORFPHOTO_THUMBNAIL_CACHE_DIR");
+    bool hasEditedMb = false;
+    const int editedMb = qEnvironmentVariableIntValue("MORFPHOTO_EDITED_THUMBNAILS_MAX_MB", &hasEditedMb);
+    const qint64 editedBytes = (hasEditedMb && editedMb >= 0 ? qint64(editedMb) : 2048LL) * 1024 * 1024;
+    if (QDir::isAbsolutePath(thumbnailDir) && editedBytes > 0)
+        m_editedThumbnails = std::make_shared<EditedThumbnails>(thumbnailDir + QStringLiteral("/edited"), editedBytes);
     m_prefetchPool.setMaxThreadCount(1);
 }
 
@@ -1457,6 +1465,8 @@ QJsonObject PhotoModule::indexStatus() const {
         {"workers", m_thumbnailWorkers},
         {"checked", m_thumbnailChecked.load(std::memory_order_relaxed)},
         {"generated", m_thumbnailWrites->load()},
+        // the version of the edited-thumbnail routes, 0 while they take no uploads
+        {"edited", m_editedThumbnails && m_uploadsAllowed.load() ? 1 : 0},
         {"cached", cachedThumbnails < 0 ? QJsonValue() : QJsonValue(cachedThumbnails)},
     };
     bool found = false;
@@ -2110,6 +2120,35 @@ std::function<QByteArray(const QString&)> PhotoModule::thumbnailReader(bool requ
             }
         }
         return jpeg;
+    };
+}
+
+std::function<QString(const QString&)> PhotoModule::photoResolver() const {
+    QStringList roots;
+    std::shared_ptr<ThumbnailSupport> support;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        roots = m_roots;
+        support = m_thumbnailSupport;
+    }
+    return [roots = normalizeRoots(roots), support, probeMs = m_probeTimeoutMs](const QString& path) -> QString {
+        if (path.isEmpty() || !support || !QDir::isAbsolutePath(path) || path.contains(QChar::Null))
+            return {};
+        const QString clean = QDir::cleanPath(path);
+        const QString suffix = QLatin1Char('.') + QFileInfo(clean).suffix();
+        if (isVideoExtension(suffix)
+            || (fileTypeFor(suffix) == QLatin1String("other") && !isExtendedImageExtension(suffix)))
+            return {};
+        // Where the path leads, links followed, decides; an unreachable root is not waited for.
+        for (const QString& root : roots) {
+            if ((root == QLatin1String("/") || clean.startsWith(root + QLatin1Char('/')))
+                && !support->cachedProbeAccessible(root, probeMs))
+                return {};
+        }
+        const QFileInfo file(clean);
+        if (!isPathWithinNormalizedRoots(normalizePath(file.absoluteFilePath()), roots) || !file.isFile())
+            return {};
+        return clean;
     };
 }
 

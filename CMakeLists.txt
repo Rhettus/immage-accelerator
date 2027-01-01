@@ -71,6 +71,7 @@ add_library(morfPhoto STATIC
     src/Indexer.cpp                       # reconciliation pass (classification, single-pass guard)
     src/FolderWatcher.cpp                 # inotify watcher (near-real-time updates)
     src/PhotoModule.cpp                   # domain module: assembles the photo service
+    src/EditedThumbnails.cpp              # thumbnails of edited photos, uploaded by Immage
     src/SourceManager.cpp                 # pushed SMB sources (mounted by privileged helper)
     src/PhotoApi.cpp                      # /api/v1 routing (delegated by HttpServer)
     src/FaceDetect.cpp                    # YuNet/SFace/ArcFace pure math, alignment, crops, CLIP share
@@ -87,6 +88,7 @@ add_library(morfPhoto STATIC
     include/morfphoto/Indexer.h
     include/morfphoto/FolderWatcher.h
     include/morfphoto/PhotoModule.h
+    include/morfphoto/EditedThumbnails.h
     include/morfphoto/SourceManager.h
     include/morfphoto/PhotoApi.h
     include/morfphoto/FaceDetect.h
@@ -158,4 +160,8 @@ if(MORFPHOTO_BUILD_SMOKE)
     add_executable(morfphoto_faces_test test/test_faces.cpp)
     target_link_libraries(morfphoto_faces_test PRIVATE morfPhoto::morfPhoto Qt6::Gui)
     add_test(NAME faces COMMAND morfphoto_faces_test)
+
+    add_executable(morfphoto_edited_test test/test_edited_thumbnails.cpp)
+    target_link_libraries(morfphoto_edited_test PRIVATE morfPhoto::morfPhoto morfBeacon::morfBeacon Qt6::Gui Qt6::Network Qt6::Concurrent)
+    add_test(NAME edited-thumbnails COMMAND morfphoto_edited_test)
 endif()
