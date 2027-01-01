@@ -48,6 +48,7 @@ private:
                         const QString& queryString, bool requireCache, int edge = 400);
     void serveEditedThumbnail(QTcpSocket* sock, const QByteArray& method,
                               const QString& queryString, const QByteArray& body);
+    void serveEditedChanges(QTcpSocket* sock, const QByteArray& method, const QString& queryString);
     // Answers an upload whose body is not wanted, and throws the body away.
     void refuseUpload(QTcpSocket* sock, int code, const QByteArray& body);
     QByteArray buildStatusJson() const;

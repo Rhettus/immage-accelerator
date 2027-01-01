@@ -78,6 +78,7 @@ DELETE /api/v1/context           remove .morfphoto.json (?directory=...): the fo
 GET  /api/v1/thumbnail           image/jpeg thumbnail of a file (?path=...); embedded preview via exiftool (JPEG and RAW) or decoded pixels (TIFF, PNG, BMP), up to 400 × 400 pixels
 GET  /api/v1/thumbnail/variant   on-demand preview (?path=...&edge=800|1600|2400), cached by size
 GET  /api/v1/thumbnail/edited    thumbnail of an edited photo uploaded by Immage (?path=...&version=&edge=&renderer=); 404 once the photo or its sidecar changed
+GET  /api/v1/thumbnail/edited/changes    the edited thumbnails kept, in the order they came (?feed=&since=&limit=)
 PUT  /api/v1/thumbnail/edited    upload one (JPEG body, 1 MiB at most); needs an API key. See docs/en/DOCKER.md
 GET  /api/v1/roots               allowed roots (config + validated SMB mounts)
 GET  /api/v1/sources             pushed SMB sources (+ mounted, reachable)

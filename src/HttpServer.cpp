@@ -94,6 +94,8 @@ bool etagMatches(const QByteArray& ifNoneMatch, const QByteArray& etag) {
         return false;
     for (const QByteArray& raw : ifNoneMatch.split(',')) {
         QByteArray token = raw.trimmed();
+        if (token == "*")   // any there is
+            return true;
         if (token.startsWith("W/"))
             token = token.mid(2).trimmed();
         if (token == etag)
@@ -310,6 +312,11 @@ void HttpServer::handleRequest(QTcpSocket* sock, const QByteArray& method,
     int        code   = 200;
     QByteArray reason = "OK";
     QByteArray out;
+
+    if (path == QByteArray(kEditedThumbnailPath) + "/changes") {
+        serveEditedChanges(sock, method, queryString);
+        return;
+    }
 
     if (path == kEditedThumbnailPath) {
         serveEditedThumbnail(sock, method, queryString, body);
@@ -791,6 +798,53 @@ void HttpServer::serveEditedThumbnail(QTcpSocket* sock, const QByteArray& method
             if (upload.path.isEmpty())
                 return {};
             return put ? store->put(upload) : store->get(upload.path, upload.version, edge, upload.renderer);
+        }));
+}
+
+// GET ?feed=&since=&limit=   the edited thumbnails kept, oldest first, after one seen before
+void HttpServer::serveEditedChanges(QTcpSocket* sock, const QByteArray& method, const QString& queryString) {
+    if (method != "GET") {
+        reply(sock, 405, reasonFor(405), "{\"error\":\"method_not_allowed\"}");
+        return;
+    }
+    const QUrlQuery q(queryString);
+    bool sinceOk = true, limitOk = true;
+    const QString since = q.queryItemValue(QStringLiteral("since")), limit = q.queryItemValue(QStringLiteral("limit"));
+    const qint64 after = since.isEmpty() ? 0 : since.toLongLong(&sinceOk);
+    const int count = limit.isEmpty() ? 500 : limit.toInt(&limitOk);
+    if (!sinceOk || !limitOk || after < 0 || count < 1 || count > 1000) {
+        reply(sock, 400, reasonFor(400), "{\"error\":\"invalid_parameters\"}");
+        return;
+    }
+    const auto* photos = qobject_cast<PhotoModule*>(m_registry ? m_registry->firstOfType(QStringLiteral("photo")) : nullptr);
+    const auto store = photos ? photos->editedThumbnails() : nullptr;
+    if (!store) {
+        reply(sock, 404, reasonFor(404), "{\"error\":\"edited_thumbnails_disabled\"}");
+        return;
+    }
+    if (m_cachedThumbnailRequests >= 128) {
+        reply(sock, 503, reasonFor(503), "{\"error\":\"thumbnail_unavailable\"}");
+        return;
+    }
+    ++m_cachedThumbnailRequests;
+    auto* watcher = new QFutureWatcher<QByteArray>(this);
+    connect(watcher, &QFutureWatcher<QByteArray>::finished, this, [this, socket = QPointer<QTcpSocket>(sock), watcher] {
+        --m_cachedThumbnailRequests;
+        const QByteArray body = watcher->result();
+        watcher->deleteLater();
+        if (socket && socket->state() != QAbstractSocket::UnconnectedState)
+            reply(socket, 200, reasonFor(200), body, QByteArrayLiteral("application/json; charset=utf-8"), true,
+                  "Cache-Control: no-store\r\n");
+    });
+    watcher->setFuture(QtConcurrent::run(&m_cachedThumbnailPool,
+        [store, feed = q.queryItemValue(QStringLiteral("feed")).toLatin1(), after, count] {
+            const auto changes = store->changes(feed, after, count);
+            QJsonArray items;
+            for (const auto& c : changes.items)
+                items.append(QJsonObject{{"seq", c.seq}, {"path", c.path}, {"version", c.version},
+                                         {"etag", QString::fromLatin1(c.etag)}, {"renderer", c.renderer}});
+            return toJson({{"feed", QString::fromLatin1(changes.feed)}, {"next", changes.next},
+                           {"more", changes.more}, {"room", changes.room}, {"items", items}});
         }));
 }
 

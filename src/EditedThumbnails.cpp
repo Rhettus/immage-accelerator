@@ -21,6 +21,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStorageInfo>
+#include <QUuid>
 
 #include <algorithm>
 #include <optional>
@@ -176,6 +177,8 @@ QImage decode(QByteArray jpeg, int maxEdge) {
     return image;
 }
 
+QString keyOf(const QString& file) { return QFileInfo(file).completeBaseName(); }
+
 bool writeEntry(const QString& target, const Record& record, const QByteArray& jpeg) {
     QSaveFile output(target);
     const QByteArray line = toLine(record);
@@ -185,7 +188,8 @@ bool writeEntry(const QString& target, const Record& record, const QByteArray& j
 } // namespace
 
 EditedThumbnails::EditedThumbnails(QString directory, qint64 maxBytes, qint64 minFreeBytes)
-    : m_directory(std::move(directory)), m_maxBytes(maxBytes), m_minFreeBytes(minFreeBytes) {}
+    : m_directory(std::move(directory)), m_maxBytes(maxBytes), m_minFreeBytes(minFreeBytes),
+      m_feed(QUuid::createUuid().toByteArray(QUuid::Id128)) {}
 
 QString EditedThumbnails::sidecarPath(const QString& path, int version) {
     if (version <= 0)
@@ -257,6 +261,7 @@ EditedThumbnails::Result EditedThumbnails::put(const Upload& u) {
         return {507, {}, {}};
     if (!writeEntry(target, record, jpeg))
         return {507, {}, {}};
+    listed(keyOf(target), {0, record.path, record.version, record.etag(), record.renderer});
     if (m_bytes >= 0)
         m_bytes += QFileInfo(target).size() - replaced;
     if (m_bytes < 0 || m_bytes > m_maxBytes)
@@ -290,8 +295,11 @@ EditedThumbnails::Result EditedThumbnails::get(const QString& path, int version,
         const qint64 size = now.size();
         now.close();
         if (same && fresh == Freshness::Stale) {
-            if (QFile::remove(target) && m_bytes >= 0)
-                m_bytes -= size;
+            if (QFile::remove(target)) {
+                unlisted(keyOf(target));
+                if (m_bytes >= 0)
+                    m_bytes -= size;
+            }
         } else if (same && writeEntry(target, *record, jpeg) && m_bytes >= 0) {
             // Rewritten for its date too, which is how long ago it was of use.
             m_bytes += QFileInfo(target).size() - size;
@@ -307,6 +315,67 @@ EditedThumbnails::Result EditedThumbnails::get(const QString& path, int version,
             jpeg = scaled;
     }
     return {200, record->etag(), jpeg};
+}
+
+void EditedThumbnails::listed(const QString& key, Change change) {
+    const auto old = m_seqOf.constFind(key);
+    if (old != m_seqOf.constEnd()) {
+        if (m_changes[*old].etag == change.etag)
+            return;
+        m_changes.erase(*old);
+    }
+    change.seq = ++m_seq;
+    m_seqOf.insert(key, change.seq);
+    m_changes.emplace(change.seq, std::move(change));
+}
+
+void EditedThumbnails::unlisted(const QString& key) {
+    if (const qint64 seq = m_seqOf.take(key))
+        m_changes.erase(seq);
+}
+
+// Lists what an earlier run kept. The files are read without m_mutex: uploads go on, and
+// are listed by then.
+void EditedThumbnails::scan() {
+    std::lock_guard<std::mutex> scanning(m_scanMutex);
+    if (m_scanned)
+        return;
+    std::vector<std::pair<QString, Change>> found;
+    qint64 bytes = 0;
+    QDirIterator it(m_directory, {QLatin1Char('*') + QLatin1String(kSuffix)}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        QFile file(it.next());
+        bytes += file.size();
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        if (const auto record = readRecord(file))
+            found.push_back({keyOf(file.fileName()), {0, record->path, record->version, record->etag(), record->renderer}});
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& [key, change] : found) {
+        if (!m_seqOf.contains(key))
+            listed(key, std::move(change));
+    }
+    if (m_bytes < 0)
+        m_bytes = bytes;
+    m_scanned = true;
+}
+
+EditedThumbnails::Changes EditedThumbnails::changes(const QByteArray& feed, qint64 since, int limit) {
+    scan();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Changes out;
+    out.feed = m_feed;
+    out.next = feed == m_feed ? since : 0;
+    out.room = m_bytes < m_maxBytes / 10 * 9;
+    auto it = m_changes.upper_bound(out.next);
+    for (; it != m_changes.end() && out.items.size() < limit; ++it) {
+        out.items.append(it->second);
+        out.next = it->first;
+    }
+    out.more = it != m_changes.end();
+    return out;
 }
 
 // Counts the files, and past the budget removes those longest unused, down to 90%.
@@ -328,8 +397,10 @@ void EditedThumbnails::evict(const QString& keep) {
     for (const Entry& entry : entries) {
         if (m_bytes <= m_maxBytes / 10 * 9)
             break;
-        if (entry.path != keep && QFile::remove(entry.path))
+        if (entry.path != keep && QFile::remove(entry.path)) {
+            unlisted(keyOf(entry.path));
             m_bytes -= entry.size;
+        }
     }
 }
 

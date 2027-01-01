@@ -11,6 +11,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
   computers get them instead of rendering the edit again. A thumbnail is returned only
   while the photo and its sidecar are the ones it was made from. Uploads need an API key
   and the thumbnail cache. `MORFPHOTO_EDITED_THUMBNAILS_MAX_MB` limits their space.
+- `GET /api/v1/thumbnail/edited/changes` lists them, so Immage can keep copies for offline
+  browsing and make the ones that are missing.
 - `MORFPHOTO_LOW_MEMORY=1` configures the container for a NAS with 1 to 2 GB of RAM.
 - `docker/clip/convert.py` prepares memory-mapped CLIP models, whose weights the system
   can reclaim under memory pressure. Existing embeddings stay valid.

@@ -6,7 +6,10 @@
 
 #pragma once
 #include <QByteArray>
+#include <QHash>
+#include <QList>
 #include <QString>
+#include <map>
 #include <mutex>
 
 namespace morfphoto {
@@ -53,7 +56,28 @@ public:
 
     static QString sidecarPath(const QString& path, int version);
 
+    struct Change {
+        qint64     seq = 0;
+        QString    path;
+        int        version = 0;
+        QByteArray etag;
+        int        renderer = 0;
+    };
+    struct Changes {
+        QByteArray    feed;          // names this run of the server, whose numbers these are
+        qint64        next = 0;
+        bool          more = false;
+        bool          room = false;  // under 90% of the budget: adding evicts nothing
+        QList<Change> items;
+    };
+    // What is kept, in the order it came, after `since` of `feed` (another feed: from the
+    // start). One may have gone stale: get() settles that.
+    Changes changes(const QByteArray& feed, qint64 since, int limit);
+
 private:
+    void    scan();
+    void    listed(const QString& key, Change change);   // m_mutex held, as for the next
+    void    unlisted(const QString& key);
     QString fileFor(const QString& path, int version) const;
     void    evict(const QString& keep);
 
@@ -63,6 +87,14 @@ private:
     // Guards writes, removals and m_bytes. Only local cache files are touched under it.
     std::mutex    m_mutex;
     qint64        m_bytes = -1;   // counted at the first upload
+    // The feed: every upload of this run, and after scan() what was there before.
+    const QByteArray         m_feed;
+    qint64                   m_seq = 0;
+    std::map<qint64, Change> m_changes;
+    QHash<QString, qint64>   m_seqOf;
+    // Held over the scan of the store, before m_mutex and never under it.
+    std::mutex    m_scanMutex;
+    bool          m_scanned = false;
 };
 
 } // namespace morfphoto

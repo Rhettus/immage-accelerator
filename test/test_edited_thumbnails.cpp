@@ -16,6 +16,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QJsonDocument>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -176,6 +178,49 @@ static void store(const QString& base) {
 
 struct Response { int code = 0; QByteArray headers, body; };
 
+static void feed(const QString& base) {
+    const QString root = base + QStringLiteral("/feed"), cache = base + QStringLiteral("/feed-cache");
+    QDir().mkpath(root);
+    QDir().mkpath(cache);
+    const auto photo = [&](int n) { return root + QStringLiteral("/p%1.ARW").arg(n); };
+    const auto keep = [&](EditedThumbnails& s, int n, const QByteArray& edit) {
+        if (!QFile::exists(photo(n)))   // its time is part of the revision
+            write(photo(n), "raw");
+        write(photo(n) + QStringLiteral(".xmp"), edit);
+        return s.put(upload(photo(n), 0, edit, jpeg(360, 240))).code == 200;
+    };
+    QByteArray name;
+    {
+        EditedThumbnails s(cache, 64 * 1024 * 1024, 0);
+        check(s.changes({}, 0, 10).items.isEmpty(), "feed: empty at first");
+        check(keep(s, 1, "a") && keep(s, 2, "a") && keep(s, 3, "a"), "feed: three kept");
+        const auto first = s.changes({}, 0, 2);
+        check(first.items.size() == 2 && first.more && first.room, "feed: a page, and more to come");
+        const auto rest = s.changes(first.feed, first.next, 2);
+        check(rest.items.size() == 1 && !rest.more && rest.items[0].path == photo(3), "feed: then the rest");
+        check(s.changes(first.feed, rest.next, 2).items.isEmpty(), "feed: then nothing");
+        check(rest.items[0].etag == s.get(photo(3), 0, 240, 0).etag, "feed: with the ETag a GET gives");
+        keep(s, 1, "b");
+        const auto again = s.changes(first.feed, rest.next, 9);
+        check(again.items.size() == 1 && again.items[0].path == photo(1), "feed: a new edit comes again, once");
+        keep(s, 1, "b");
+        check(s.changes(first.feed, again.next, 9).items.isEmpty(), "feed: the same edit does not");
+        write(photo(2) + QStringLiteral(".xmp"), "changed");
+        s.get(photo(2), 0, 240, 0);
+        check(s.changes({}, 0, 9).items.size() == 2, "feed: one dropped is left out");
+        check(s.changes("another", again.next, 9).items.size() == 2, "feed: another run's place starts over");
+        name = first.feed;
+    }
+    EditedThumbnails s(cache, 64 * 1024 * 1024, 0);
+    keep(s, 4, "a");
+    const auto all = s.changes(name, 99, 9);
+    check(all.items.size() == 3 && all.feed != name, "feed: after a restart what was kept is listed");
+    qint64 bytes = 0;
+    QDirIterator it(cache, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) { it.next(); bytes += it.fileInfo().size(); }
+    check(!EditedThumbnails(cache, bytes, 0).changes({}, 0, 1).room, "feed: a full store has no room");
+}
+
 static Response request(quint16 port, const QByteArray& head, const QByteArray& body = {}) {
     QTcpSocket s;
     s.connectToHost(QHostAddress::LocalHost, port);
@@ -258,7 +303,7 @@ static void http(const QString& base) {
     const auto put = [&](const QString& path, const QByteArray& extra, const QByteArray& body) {
         return request(port, "PUT " + target(path, facts(path)) + " HTTP/1.1" + extra + length(body), body);
     };
-    check(request(port, "GET /api/v1/index/status HTTP/1.1" + auth).body.contains("\"edited\":1"), "with one, uploads are announced");
+    check(request(port, "GET /api/v1/index/status HTTP/1.1" + auth).body.contains("\"edited\":2"), "with one, uploads are announced");
     check(put(photo, {}, picture).code == 401, "no key: refused");
     check(put(photo, "\r\nAuthorization: Bearer wrong", picture).code == 401, "a wrong key: refused");
     check(request(port, "PUT " + target(photo, facts(photo)) + " HTTP/1.1\r\nContent-Length: 900000").code == 401,
@@ -290,8 +335,19 @@ static void http(const QString& base) {
     const int at = got.headers.indexOf("ETag: ");
     const QByteArray etag = got.headers.mid(at + 6, got.headers.indexOf('\r', at) - at - 6);
     check(request(port, ask + auth + "\r\nIf-None-Match: " + etag).code == 304, "unchanged: 304");
+    check(request(port, ask + auth + "\r\nIf-None-Match: *").code == 304, "any there is: 304");
+    const QByteArray changes = "GET /api/v1/thumbnail/edited/changes";
+    check(request(port, changes + " HTTP/1.1").code == 401, "the list needs the key");
+    const Response list = request(port, changes + "?limit=5 HTTP/1.1" + auth);
+    const QJsonObject page = QJsonDocument::fromJson(list.body).object();
+    const QJsonObject item = page.value("items").toArray().at(0).toObject();
+    check(list.code == 200 && item.value("path").toString() == photo && item.value("etag").toString().toLatin1() == etag
+              && page.value("room").toBool() && !page.value("more").toBool(), "and has the photo");
+    check(request(port, changes + "?since=x HTTP/1.1" + auth).code == 400, "a place that is no number: refused");
+    check(request(port, "POST /api/v1/thumbnail/edited/changes HTTP/1.1" + auth).code == 405, "it is only read");
     write(photo + QStringLiteral(".xmp"), "another edit");
     check(request(port, ask + auth + "\r\nIf-None-Match: " + etag).code == 404, "the edit changed: none, without a scan");
+    check(request(port, ask + auth + "\r\nIf-None-Match: *").code == 404, "nor any at all");
     check(put(photo, auth, large).code == 409, "and the old one is not taken back");
     check(QDir(root).entryList(QDir::Files).size() == 6, "nothing is written beside the photos");
     server.stop();
@@ -303,6 +359,7 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir dir;
     store(dir.path());
+    feed(dir.path());
     http(dir.path());
     std::printf(failures ? "\n%d test(s) failed\n" : "\nAll tests passed\n", failures);
     return failures ? 1 : 0;

@@ -205,6 +205,8 @@ them off). Past the limit, those longest unused go first.
   deleted and Immage renders a new one.
 - An upload is decoded and encoded again, without its metadata. Nothing is written in
   the photo directory. Deleting `edited/` is safe.
+- Immage reads `GET /api/v1/thumbnail/edited/changes` to keep copies for offline browsing.
+  The list is in memory: the first request after a start reads the stored files once.
 
 ## Small NAS
 

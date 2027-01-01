@@ -1466,7 +1466,7 @@ QJsonObject PhotoModule::indexStatus() const {
         {"checked", m_thumbnailChecked.load(std::memory_order_relaxed)},
         {"generated", m_thumbnailWrites->load()},
         // the version of the edited-thumbnail routes, 0 while they take no uploads
-        {"edited", m_editedThumbnails && m_uploadsAllowed.load() ? 1 : 0},
+        {"edited", m_editedThumbnails && m_uploadsAllowed.load() ? 2 : 0},
         {"cached", cachedThumbnails < 0 ? QJsonValue() : QJsonValue(cachedThumbnails)},
     };
     bool found = false;
